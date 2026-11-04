@@ -2,6 +2,6 @@
 target-branch: main
 chart-dirs:
   - charts
-helm-extra-args: --timeout 600s
+helm-extra-args: --timeout 18m
 validate-maintainers: false
 check-version-increment: true
