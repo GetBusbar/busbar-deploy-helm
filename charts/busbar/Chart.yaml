@@ -2,8 +2,8 @@ apiVersion: v2
 name: busbar
 description: A production-grade Helm chart for busbar, a Rust LLM gateway with a data plane and a separate, loopback-by-default, mTLS-gated admin plane.
 type: application
-version: 0.2.10
-appVersion: "1.5.5"
+version: 0.4.0
+appVersion: "1.6.0"
 kubeVersion: ">=1.24.0-0"
 home: https://getbusbar.com
 icon: https://getbusbar.com/icon.png
@@ -18,7 +18,7 @@ keywords:
   - governance
 sources:
   - https://github.com/GetBusbar/busbar
-  - https://github.com/GetBusbar/helm-charts
+  - https://github.com/GetBusbar/busbar-deploy-helm
 maintainers:
   - name: Busbar Maintainers
     email: support@getbusbar.com
@@ -31,12 +31,12 @@ annotations:
     - name: Source
       url: https://github.com/GetBusbar/busbar
     - name: Chart Source
-      url: https://github.com/GetBusbar/helm-charts
+      url: https://github.com/GetBusbar/busbar-deploy-helm
     - name: Support
-      url: https://github.com/GetBusbar/helm-charts/issues
+      url: https://github.com/GetBusbar/busbar-deploy-helm/issues
   artifacthub.io/images: |
     - name: busbar
-      image: getbusbar/busbar:1.5.5
+      image: getbusbar/busbar:1.6.0
   artifacthub.io/maintainers: |
     - name: Busbar Maintainers
       email: support@getbusbar.com
