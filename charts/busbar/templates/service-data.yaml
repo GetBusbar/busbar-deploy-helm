@@ -1,7 +1,7 @@
 apiVersion: v1
 kind: Service
 metadata:
-  name: {{ include "busbar.fullname" . }}-data
+  name: {{ include "busbar.serviceName" (dict "root" . "suffix" "-data") | quote }}
   labels:
     {{- include "busbar.labels" . | nindent 4 }}
   {{- with .Values.service.data.annotations }}
@@ -17,3 +17,6 @@ spec:
       port: {{ .Values.service.data.port }}
       targetPort: data
       protocol: TCP
+      {{- if .Values.dataTLS.enabled }}
+      appProtocol: https
+      {{- end }}

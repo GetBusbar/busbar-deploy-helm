@@ -1,10 +1,48 @@
 {{- if .Values.ingress.enabled -}}
+{{- if not .Values.ingress.hosts -}}
+{{- fail "ingress.enabled=true requires at least one ingress.hosts rule" -}}
+{{- end -}}
+{{- range .Values.ingress.hosts -}}
+{{- if not .paths -}}
+{{- fail "each ingress.hosts rule requires at least one path" -}}
+{{- end -}}
+{{- end -}}
+{{- if and (not .Values.ingress.tls) (not .Values.ingress.acceptPlaintext) -}}
+{{- fail "ingress.enabled=true requires ingress.tls unless ingress.acceptPlaintext=true is explicitly set" -}}
+{{- end -}}
+{{- if not .Values.ingress.acceptPlaintext -}}
+{{- range $rule := .Values.ingress.hosts -}}
+{{- $host := $rule.host -}}
+{{- $covered := false -}}
+{{- range $tls := $.Values.ingress.tls -}}
+{{- $tlsHosts := $tls.hosts | default list -}}
+{{- if empty $tlsHosts -}}
+{{- $covered = true -}}
+{{- else -}}
+{{- range $tlsHost := $tlsHosts -}}
+{{- if eq $tlsHost $host -}}
+{{- $covered = true -}}
+{{- else if hasPrefix "*." $tlsHost -}}
+{{- $suffix := trimPrefix "*" $tlsHost -}}
+{{- if and (hasSuffix $suffix $host) (not (contains "." (trimSuffix $suffix $host))) -}}
+{{- $covered = true -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+{{- if not $covered -}}
+{{- fail (printf "ingress host %q is not covered by ingress.tls; add it to ingress.tls[].hosts or set ingress.acceptPlaintext=true" $host) -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
 {{- $fullName := include "busbar.fullname" . -}}
+{{- $dataServiceName := include "busbar.serviceName" (dict "root" . "suffix" "-data") -}}
 {{- $svcPort := .Values.service.data.port -}}
 apiVersion: networking.k8s.io/v1
 kind: Ingress
 metadata:
-  name: {{ $fullName }}
+  name: {{ $fullName | quote }}
   labels:
     {{- include "busbar.labels" . | nindent 4 }}
   {{- with .Values.ingress.annotations }}
@@ -13,7 +51,7 @@ metadata:
   {{- end }}
 spec:
   {{- if .Values.ingress.className }}
-  ingressClassName: {{ .Values.ingress.className }}
+  ingressClassName: {{ .Values.ingress.className | quote }}
   {{- end }}
   {{- with .Values.ingress.tls }}
   tls:
@@ -25,11 +63,11 @@ spec:
       http:
         paths:
           {{- range .paths }}
-          - path: {{ .path }}
+          - path: {{ .path | quote }}
             pathType: {{ .pathType | default "Prefix" }}
             backend:
               service:
-                name: {{ $fullName }}-data
+                name: {{ $dataServiceName | quote }}
                 port:
                   number: {{ $svcPort }}
           {{- end }}

@@ -1,12 +1,36 @@
 {{- if .Values.podDisruptionBudget.enabled -}}
+{{- $min := .Values.podDisruptionBudget.minAvailable -}}
+{{- $replicas := int .Values.replicaCount -}}
+{{- if .Values.governance.enabled -}}
+{{- $replicas = 1 -}}
+{{- else if .Values.autoscaling.enabled -}}
+{{- $replicas = int (default 1 .Values.autoscaling.minReplicas) -}}
+{{- end -}}
+{{- $minStr := toString $min -}}
+{{- $required := 0 -}}
+{{- $percentage := regexMatch "^[0-9]+%$" $minStr -}}
+{{- if $percentage -}}
+{{- $pct := atoi (trimSuffix "%" $minStr) -}}
+{{- if gt $pct 100 -}}
+{{- fail (printf "podDisruptionBudget.minAvailable (%s) exceeds 100%% and blocks voluntary node drains at the effective replica count (%d)" $minStr $replicas) -}}
+{{- end -}}
+{{- $required = div (add (mul $pct $replicas) 99) 100 -}}
+{{- else if regexMatch "^[0-9]+$" $minStr -}}
+{{- $required = atoi $minStr -}}
+{{- else -}}
+{{- fail "podDisruptionBudget.minAvailable must be a non-negative integer or a percentage from 0% to 100%" -}}
+{{- end -}}
+{{- if and (gt $replicas 0) (ge $required $replicas) -}}
+{{- fail (printf "podDisruptionBudget.minAvailable (%s) must be less than the effective replica count (%d) after rounding to %d pods so voluntary node drains are possible" $minStr $replicas $required) -}}
+{{- end -}}
 apiVersion: policy/v1
 kind: PodDisruptionBudget
 metadata:
-  name: {{ include "busbar.fullname" . }}
+  name: {{ include "busbar.fullname" . | quote }}
   labels:
     {{- include "busbar.labels" . | nindent 4 }}
 spec:
-  minAvailable: {{ .Values.podDisruptionBudget.minAvailable }}
+  minAvailable: {{ if $percentage }}{{ $minStr | quote }}{{ else }}{{ $required }}{{ end }}
   selector:
     matchLabels:
       {{- include "busbar.selectorLabels" . | nindent 6 }}
