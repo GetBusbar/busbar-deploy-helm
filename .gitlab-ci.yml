@@ -1,0 +1,20 @@
+stages: [test]
+
+chart-tests:
+  stage: test
+  tags: [size-s]
+  timeout: 15m
+  script:
+    - |
+      set -eu
+      chart_tools="$(mktemp -d)"
+      trap 'rm -rf "$chart_tools"' EXIT
+      curl --fail --silent --show-error --location https://get.helm.sh/helm-v3.19.0-linux-amd64.tar.gz -o "$chart_tools/helm.tar.gz"
+      curl --fail --silent --show-error --location https://get.helm.sh/helm-v3.19.0-linux-amd64.tar.gz.sha256sum -o "$chart_tools/helm.sha256"
+      printf '%s  %s\n' "$(cut -d ' ' -f 1 "$chart_tools/helm.sha256")" "$chart_tools/helm.tar.gz" | sha256sum --check
+      tar -xzf "$chart_tools/helm.tar.gz" -C "$chart_tools"
+      export PATH="$chart_tools/linux-amd64:$PATH"
+      export HELM_PLUGINS="$chart_tools/plugins"
+      helm plugin install https://github.com/helm-unittest/helm-unittest.git --version v1.0.3
+      helm unittest charts/busbar
+      python3 -m unittest discover -s tests

@@ -58,13 +58,10 @@ spec:
           containerPort: 8081
           protocol: TCP
         {{- end }}
+      # Upstream availability is readiness, never a reason to restart the gateway.
       livenessProbe:
-        httpGet:
-          path: /healthz
+        tcpSocket:
           port: data
-          {{- if .Values.dataTLS.enabled }}
-          scheme: HTTPS
-          {{- end }}
         initialDelaySeconds: 5
         periodSeconds: 10
       readinessProbe:
