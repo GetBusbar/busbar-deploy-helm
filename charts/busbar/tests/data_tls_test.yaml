@@ -9,8 +9,10 @@ tests:
     template: deployment.yaml
     asserts:
       - equal:
-          path: spec.template.spec.containers[0].livenessProbe.httpGet.scheme
-          value: HTTPS
+          path: spec.template.spec.containers[0].livenessProbe.tcpSocket
+          value: {port: data}
+      - notExists:
+          path: spec.template.spec.containers[0].livenessProbe.httpGet
       - equal:
           path: spec.template.spec.containers[0].readinessProbe.httpGet.scheme
           value: HTTPS
