@@ -178,10 +178,11 @@ secrets:
   #     BUSBAR_ADMIN_TOKEN: a-long-random-admin-token
   data: {}
 
-# busbar 1.5.x DISSOLVED the old top-level `governance:` config block (it is now
-# a hard 1.x marker that the binary refuses to boot) into `store:` plus an
-# admin-tokens identity provider wired through `auth.admin_auth`. This values
-# block keeps the same chart-level switch and now renders that 1.5.x shape.
+# busbar 1.6.0 has no top-level `governance:` config block: the binary refuses
+# it. Governance is a REQUIRED `store:` plus an admin-tokens identity provider
+# wired through `auth.admin_auth`. This values block is the chart-level switch
+# that renders that 1.6.0 shape (the chart always renders a `store:`, because
+# busbar 1.6.0 refuses a config without one: BUSBAR-3120).
 governance:
   # -- Enable governance: an admin-tokens identity provider on `auth.admin_auth`,
   # a durable-store slot, and a single-writer workload. Switches the workload to
@@ -197,23 +198,27 @@ governance:
   store:
     # -- Which `store:` module busbar uses for keys, group usage and ledgers.
     #
-    #   memory (DEFAULT) -- in-process, EPHEMERAL: keys, group usage and ledgers
-    #     reset on every restart. This is what the chart can guarantee boots,
-    #     because every durable store in 1.5.x is a signed store plugin and
-    #     busbar 1.5.3 ships NO plugin tarballs in its image
-    #     (`busbar --list-plugins` on getbusbar/busbar:1.5.3 prints
-    #     "no plugin tarballs found").
+    #   memory (DEFAULT) -- the one store compiled into the binary. In-process
+    #     and EPHEMERAL: keys, group usage, the audit log and any runtime config
+    #     mutation (`configMutability.mode: none` with `config.config.locked:
+    #     false`) reset on every restart. It boots with no plugin at all.
     #
-    #   sqlite (or any other store-plugin name) -- durable, and requires that
-    #     YOU supply the signed plugin: mount the tarball into the pod and set
-    #     `config.plugins.enabled: true` plus `config.plugins.dir` yourself. The
-    #     chart fails the render if you name a non-memory module without doing
-    #     that, because busbar would otherwise exit 1 with
-    #     "store.module: '<name>' requires the plugin subsystem, but
-    #     plugins.enabled is false".
+    #   any other name -- a durable store, which in 1.6.0 is a signed
+    #     `kind: store` plugin built against the 1.6.0 SDK (a 1.5.x store plugin
+    #     no longer loads). YOU supply it: mount the tarball into the pod, set
+    #     `config.plugins.enabled: true` and `config.plugins.dir`, and pin the
+    #     archive's SHA-256 in the base `config.plugins.fetch` entry (a dropped-in
+    #     store plugin is read before the Store opens, so its hash is checked
+    #     against that operator entry). The chart fails the render if you name a
+    #     non-memory module without `config.plugins.enabled`, because busbar
+    #     would otherwise refuse to boot naming `plugins.enabled`. What the
+    #     plugin's own settings take, and whether it is single-node or
+    #     cluster-shared, is that plugin's documentation, not the chart's.
     module: memory
   # -- Path of the governance DB inside the PVC-backed volume. Rendered as
-  # `store.settings.db_path` for non-memory store modules.
+  # `store.settings.db_path` for non-memory store modules; settings are passed
+  # to the store plugin verbatim, so use a plugin that takes `db_path`, or set
+  # `config.store` yourself and this value is unused.
   dbPath: /var/lib/busbar/governance.db
   persistence:
     # -- Size of the governance PVC.
