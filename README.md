@@ -38,13 +38,11 @@ the render with a clear message.
 
 ## Config mutability
 
-busbar 1.5.3 refuses to boot a *mutable* config (`config.locked: false`, its default) whose overlay
-backend is not writable, and that backend defaults to `busbar-overlay.json` next to the resolved
-`config.yaml`. This chart mounts `config.yaml` from a read-only ConfigMap under
-`readOnlyRootFilesystem`, so the chart manages that setting for you: `configMutability.mode`
-defaults to `locked` (a Helm release is a GitOps deployment; you change config with
-`helm upgrade`). Set `configMutability.mode=overlay` to re-enable admin-API config mutation, and
-read the tradeoff in `values.yaml` first: the default overlay path is pod-local and ephemeral.
+busbar 1.6 keeps config in `config.yaml` and the configured Store; the 1.5 overlay file
+(`config.overlay`) is retired and the engine refuses it. `configMutability.mode` defaults to
+`locked` (a Helm release is a GitOps deployment; you change config with `helm upgrade`). For
+admin-API config mutation set `configMutability.mode=none` and `config.config.locked: false`;
+mutations then persist through the configured `config.store`. `mode=overlay` no longer exists.
 
 ## Governance
 
