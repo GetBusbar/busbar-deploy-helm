@@ -20,9 +20,9 @@ WORKLOAD
   store.module = {{ $storeModule }}
   {{- if eq $storeModule "memory" }}
   WARNING: the store is IN-MEMORY. Keys, group usage and ledgers reset on every
-  restart. Durable stores in busbar 1.5.x are signed store plugins and the image
-  ships none, so mount one, set config.plugins.enabled=true + config.plugins.dir,
-  then set governance.store.module to it.
+  restart. Durable stores in busbar 1.6.0 are signed store plugins, so mount one,
+  set config.plugins.enabled=true + config.plugins.dir, pin its archive SHA-256
+  in config.plugins.fetch, then set governance.store.module to it.
   {{- else }}
   Durable store DB at {{ .Values.governance.dbPath }}.
   {{- end }}
