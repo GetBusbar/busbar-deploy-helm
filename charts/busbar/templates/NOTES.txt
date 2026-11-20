@@ -94,7 +94,7 @@ CONFIG MUTABILITY
 {{- $mode := $mut.mode | default "locked" }}
 {{- if .Values.existingConfigMap }}
   existingConfigMap is set, so the chart renders no config and configMutability
-  is not applied: config.locked / config.overlay come from ConfigMap
+  is not applied: config.locked comes from ConfigMap
   {{ .Values.existingConfigMap }}.
 {{- else if hasKey $userCfgSection "locked" }}
   config.locked: {{ $userCfgSection.locked | toJson }} (set in .Values.config.config, which overrides
@@ -104,24 +104,8 @@ CONFIG MUTABILITY
 {{- if eq $mode "locked" }}
   config.locked: true -> the admin API REFUSES config mutations. Change config by
   editing values and running `helm upgrade` (reloadOnConfigChange rolls the pods).
-{{- else if eq $mode "overlay" }}
-  {{- $overlayFile := $mut.overlayFile | default "/tmp/busbar-overlay.json" }}
-  {{- if hasKey $userCfgSection "overlay" }}
-  {{- /* The chart adds no overlay when the user set one, so report only the user's file. */}}
-  {{- $overlay := get $userCfgSection "overlay" }}
-  {{- $overlayFile = "" }}
-  {{- if and (kindIs "map" $overlay) (get $overlay "file") }}{{- $overlayFile = get $overlay "file" }}{{- end }}
-  {{- end }}
-  {{- if $overlayFile }}
-  config.locked: false, overlay at {{ $overlayFile }}.
-  {{- else }}
-  config.locked: false, and .Values.config.config.overlay sets no overlay file.
-  {{- end }}
-  Admin-API config mutations persist to the overlay file. If it is on the chart's /tmp
-  emptyDir it is POD-LOCAL and EPHEMERAL: mutations are lost on restart and on
-  helm upgrade, and multiple replicas will DIVERGE.
 {{- else }}
-  The chart writes no config.locked/config.overlay: you own them in .Values.config.
+  The chart writes no config.locked: you own it in .Values.config.config.
 {{- end }}
 {{- end }}
 

@@ -90,12 +90,12 @@ affinity: {}
 # listener wiring below.
 #
 # REQUIRED. There is no meaningful zero-config busbar: the gateway is a proxy
-# in front of upstream LLM providers, and busbar 1.5.x refuses to boot without
+# in front of upstream LLM providers, and busbar refuses to boot without
 # a `providers` map ("config.yaml: invalid YAML: missing field `providers`").
 # The chart therefore FAILS THE RENDER with an explanatory message when this is
 # empty, rather than shipping you a CrashLoopBackOff.
 #
-# This is busbar 1.5.x config syntax. Secret-bearing fields are SECRET
+# This is busbar 1.6 config syntax. Secret-bearing fields are SECRET
 # REFERENCES (`api_key: { env: VAR }`), not `*_env` string fields; the
 # referenced env vars are injected from the Secret (see secrets.data).
 #
@@ -120,15 +120,9 @@ affinity: {}
 #           - model: claude       # `model:`, not the retired 1.4.x `target:`
 config: {}
 
-# -- How busbar treats its own config at runtime. busbar 1.5.3 REFUSES TO BOOT
-# a mutable config (`config.locked: false`, its default) whose overlay backend
-# is not writable, and that backend defaults to `busbar-overlay.json` NEXT TO
-# the resolved config.yaml, i.e. /etc/busbar/busbar-overlay.json. This chart
-# mounts config.yaml from a read-only ConfigMap with readOnlyRootFilesystem,
-# so an unmanaged default crash-loops with:
-#   [error] config is mutable (config.locked: false) but the overlay backend
-#   '/etc/busbar/busbar-overlay.json' is not writable ...
-# The chart therefore manages `config.locked` / `config.overlay.file` for you.
+# -- How busbar treats its own config at runtime (busbar 1.6). Config lives in
+# config.yaml plus the configured Store; the retired 1.5 `config.overlay` file
+# is refused by the engine, so the chart no longer has an overlay mode.
 configMutability:
   # -- One of:
   #
@@ -137,32 +131,19 @@ configMutability:
   #     `reloadOnConfigChange` rolls the pods whenever it changes. Locked means
   #     the admin API REFUSES config mutations (it still serves keys, stats,
   #     /config/reload and everything else); you change config by changing
-  #     values and running `helm upgrade`. Chosen as the default because it is
-  #     the only mode whose behaviour is correct at replicaCount > 1.
+  #     values and running `helm upgrade`.
   #
-  #   overlay -- renders `config: { locked: false, overlay: { file: <overlayFile> } }`,
-  #     re-enabling admin-API config mutation. READ THIS BEFORE USING IT: the
-  #     default overlayFile lives on the chart's /tmp emptyDir, so the overlay
-  #     is POD-LOCAL AND EPHEMERAL. Every admin-API config mutation is lost on
-  #     restart, on `helm upgrade`, and on any pod reschedule, and with
-  #     replicaCount > 1 (or the HPA on) each replica keeps its OWN overlay, so
-  #     your replicas WILL DIVERGE and identical requests will get different
-  #     answers depending on which pod they land on. Only sane at
-  #     replicaCount: 1, or with overlayFile pointed at genuinely shared
-  #     durable storage that every replica mounts read-write.
-  #
-  #   none -- the chart writes nothing; you own `config.locked` /
-  #     `config.overlay` yourself inside `.Values.config`. Use this if you mount
-  #     your own writable volume for the overlay.
+  #   none -- the chart writes nothing; you own `config.locked` inside
+  #     `.Values.config`. For admin-API config mutation set
+  #     `config: { config: { locked: false } }` with this mode. Mutations
+  #     persist through the configured `config.store` (Store-backed), so use a
+  #     durable shared Store at replicaCount > 1; the in-memory store loses
+  #     them on restart. `mode: overlay` and `config.config.overlay` were
+  #     removed: the 1.6 engine refuses them.
   #
   # Anything you set under `.Values.config.config` wins over the chart's value
   # in every mode.
   mode: locked
-  # -- Overlay backend path. Only used when mode=overlay. The default is on the
-  # chart's /tmp emptyDir, which is writable but POD-LOCAL AND EPHEMERAL (see
-  # above). Point this at a mount that is writable by uid 65532 and shared by
-  # all replicas if you need durable, non-diverging overlay state.
-  overlayFile: /tmp/busbar-overlay.json
 
 # -- The provider catalog (providers.yaml). OPTIONAL. A provider catalog
 # SHIPS INSIDE THE IMAGE at /etc/busbar/providers.yaml. Only set this to

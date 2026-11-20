@@ -20,13 +20,13 @@ tests:
     asserts:
       - hasDocuments:
           count: 1
-  - it: overlay fixture unlocks config with a writable overlay
-    values: [../ci/overlay-values.yaml]
+  - it: mutable fixture unlocks config with no overlay file
+    values: [../ci/mutable-values.yaml]
     template: configmap.yaml
     asserts:
       - matchRegex:
           path: data["config.yaml"]
           pattern: 'locked: false'
-      - matchRegex:
+      - notMatchRegex:
           path: data["config.yaml"]
-          pattern: 'file: /tmp/'
+          pattern: 'overlay'

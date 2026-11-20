@@ -78,17 +78,15 @@ tests:
     asserts:
       - failedTemplate:
           errorPattern: chart-managed
-  - it: locks chart-managed config by default even with a writable overlay path
+  - it: refuses the retired config.overlay selector
     set:
       config.config.overlay.file: /tmp/custom-overlay.json
     asserts:
-      - matchRegex:
-          path: data["config.yaml"]
-          pattern: 'locked: true'
+      - failedTemplate:
+          errorPattern: not part of the busbar 1.6 config grammar
   - it: preserves an explicit false locked setting
     set:
       config.config.locked: false
-      config.config.overlay.file: /tmp/custom-overlay.json
     asserts:
       - matchRegex:
           path: data["config.yaml"]
@@ -122,16 +120,23 @@ tests:
       - matchRegex:
           path: data["config.yaml"]
           pattern: 'store:\s+module: memory'
-  - it: overlay mode unlocks config and points the overlay at the default file
+  - it: overlay mode is rejected (schema enum, or the template pointer to mode none)
     set:
       configMutability.mode: overlay
+    asserts:
+      - failedTemplate:
+          errorPattern: none
+  - it: none mode with locked false renders a mutable config and no overlay
+    set:
+      configMutability.mode: none
+      config.config.locked: false
     asserts:
       - matchRegex:
           path: data["config.yaml"]
           pattern: 'locked: false'
-      - matchRegex:
+      - notMatchRegex:
           path: data["config.yaml"]
-          pattern: 'file: /tmp/busbar-overlay.json'
+          pattern: 'overlay'
   - it: none mode writes no config.locked
     set:
       configMutability.mode: none

@@ -31,13 +31,6 @@ tests:
     asserts:
       - matchRegexRaw:
           pattern: 'store: set in config.store\.'
-  - it: names the user's overlay file when config.config.overlay overrides it
-    set:
-      configMutability.mode: overlay
-      config.config.overlay.file: /var/lib/busbar/overlay.json
-    asserts:
-      - matchRegexRaw:
-          pattern: 'overlay at /var/lib/busbar/overlay\.json'
   - it: does not tell a config.store user to set governance.store.module
     set:
       config.store.module: memory
@@ -66,13 +59,6 @@ tests:
     asserts:
       - matchRegexRaw:
           pattern: 'configMutability.mode = locked'
-  - it: does not name the default overlay file when the user's overlay has none
-    set:
-      configMutability.mode: overlay
-      config.config.overlay.backend: file
-    asserts:
-      - notMatchRegexRaw:
-          pattern: 'overlay at /tmp/busbar-overlay\.json'
   - it: health hints tolerate the private data-listener certificate
     set:
       dataTLS.enabled: true

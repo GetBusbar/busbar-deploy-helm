@@ -68,32 +68,19 @@ before you expose the data plane.
 
 ## Config mutability
 
-busbar 1.5.3 **refuses to boot** a mutable config (`config.locked: false`, its default) whose
-overlay backend is not writable, and that backend defaults to `busbar-overlay.json` next to the
-resolved `config.yaml` - here, `/etc/busbar/busbar-overlay.json`, which is a read-only ConfigMap
-mount under `readOnlyRootFilesystem: true`:
-
-```
-[error] config is mutable (config.locked: false) but the overlay backend
-'/etc/busbar/busbar-overlay.json' is not writable (is the config directory read-only?).
-```
-
-So the chart manages this for you via `configMutability.mode`:
+busbar 1.6 keeps config in `config.yaml` and the configured Store. The 1.5 overlay file
+(`config.overlay`, `BUSBAR_CONFIG_OVERLAY`) is retired: the engine refuses `config.overlay`, and
+the chart fails the render if it is set. `configMutability.mode`:
 
 | mode | renders | meaning |
 |---|---|---|
 | `locked` (default) | `config: { locked: true }` | The ConfigMap is the source of truth. The admin API refuses **config mutations** (it still serves keys, stats, `/config/reload` and the rest); you change config with `helm upgrade`, and `reloadOnConfigChange` rolls the pods. |
-| `overlay` | `config: { locked: false, overlay: { file: <overlayFile> } }` | Admin-API config mutation works again, persisted to `configMutability.overlayFile` (default `/tmp/busbar-overlay.json`, on the chart's emptyDir). |
-| `none` | nothing | You own `config.locked` / `config.overlay` inside `.Values.config`. |
+| `none` | nothing | You own `config.locked` inside `.Values.config`. For admin-API config mutation set `config: { config: { locked: false } }`; mutations are Store-backed, so configure a durable `config.store` shared by all replicas. |
 
-`locked` is the default because a Helm release **is** a GitOps deployment, and because it is the
-only mode that is correct at `replicaCount > 1`. In `overlay` mode with the default path the
-overlay lives on a per-pod `emptyDir`: mutations are lost on restart, on `helm upgrade` and on any
-reschedule, and with more than one replica **each replica keeps its own overlay and the replicas
-will diverge**. Use `overlay` at `replicaCount: 1`, or point `overlayFile` at durable storage that
-every replica mounts read-write.
+`mode: overlay` and `configMutability.overlayFile` were removed (upgrade: use `mode: none` plus
+`config.config.locked: false`). `locked` is the default because a Helm release **is** a GitOps
+deployment. Anything you set under `.Values.config.config` wins over the chart's value in every mode.
 
-Anything you set under `.Values.config.config` wins over the chart's value in every mode.
 ConfigMap files use `subPath` mounts: when `reloadOnConfigChange=false`, roll the pods after changing
 the ConfigMap; `/config/reload` alone cannot see updated ConfigMap files.
 
@@ -250,8 +237,7 @@ networkPolicy:
 | `tolerations` | Tolerations | `[]` |
 | `affinity` | Affinity | `{}` |
 | `config` | **Required.** Structured map rendered to `config.yaml` (chart manages `listen`, `admin_listen`, `tls` and `admin_tls`; setting them here fails the render) | `{}` (fails the render) |
-| `configMutability.mode` | `locked` / `overlay` / `none` (see [Config mutability](#config-mutability)) | `locked` |
-| `configMutability.overlayFile` | Overlay backend path, `overlay` mode only. Pod-local and ephemeral by default | `/tmp/busbar-overlay.json` |
+| `configMutability.mode` | `locked` / `none` (see [Config mutability](#config-mutability)) | `locked` |
 | `providersCatalog` | Optional map rendered to `providers.yaml` (else the image's catalog is used) | `{}` |
 | `existingConfigMap` | Use an existing ConfigMap instead of rendering config | `""` |
 | `existingConfigMapHasProviders` | Mount the existing ConfigMap's `providers.yaml` key; nonempty `providersCatalog` also selects this key for compatibility | `false` |
