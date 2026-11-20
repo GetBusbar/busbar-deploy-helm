@@ -1,26 +1,61 @@
 stages: [test]
 
+# Pinned tools, each downloaded with the checksum its publisher posts beside it. helm lands on PATH
+# from $chart_tools; the helm-unittest plugin is installed by chart-tests only.
+.tools: &tools |
+  set -eu
+  chart_tools="$(mktemp -d)"
+  fetch() { curl --fail --silent --show-error --location "$1" -o "$2"; }
+  fetch https://get.helm.sh/helm-v3.19.0-linux-amd64.tar.gz "$chart_tools/helm.tar.gz"
+  fetch https://get.helm.sh/helm-v3.19.0-linux-amd64.tar.gz.sha256sum "$chart_tools/helm.sha256"
+  printf '%s  %s\n' "$(cut -d ' ' -f 1 "$chart_tools/helm.sha256")" "$chart_tools/helm.tar.gz" | sha256sum --check
+  tar -xzf "$chart_tools/helm.tar.gz" -C "$chart_tools"
+  export PATH="$chart_tools/linux-amd64:$PATH"
+  export HELM_PLUGINS="$chart_tools/plugins"
+
 chart-tests:
   stage: test
   tags: [size-s]
   timeout: 15m
   script:
-    - |
-      set -eu
-      chart_tools="$(mktemp -d)"
-      trap 'rm -rf "$chart_tools"' EXIT
-      curl --fail --silent --show-error --location https://get.helm.sh/helm-v3.19.0-linux-amd64.tar.gz -o "$chart_tools/helm.tar.gz"
-      curl --fail --silent --show-error --location https://get.helm.sh/helm-v3.19.0-linux-amd64.tar.gz.sha256sum -o "$chart_tools/helm.sha256"
-      printf '%s  %s\n' "$(cut -d ' ' -f 1 "$chart_tools/helm.sha256")" "$chart_tools/helm.tar.gz" | sha256sum --check
-      tar -xzf "$chart_tools/helm.tar.gz" -C "$chart_tools"
-      export PATH="$chart_tools/linux-amd64:$PATH"
-      export HELM_PLUGINS="$chart_tools/plugins"
-      helm plugin install https://github.com/helm-unittest/helm-unittest.git --version v1.0.3
-      helm unittest charts/busbar
-      python3 -m unittest discover -s tests
+    - *tools
+    - helm plugin install https://github.com/helm-unittest/helm-unittest.git --version v1.0.3
+    - helm unittest charts/busbar
+    - python3 -m unittest discover -s tests
 
-probe:
+# Install the chart for real: a kind cluster on the runner's Docker daemon, the chart installed with
+# each shipped fixture (default stateless, governance StatefulSet, and the mutable admin-API config
+# mode), `--wait` until the engine pod is Ready (its readinessProbe is GET /healthz) and then
+# `helm test`, which curls /healthz through the data Service. The admin-mtls fixture needs
+# cert-manager and is covered by chart-tests' render assertions only.
+chart-install:
   stage: test
   tags: [size-s]
+  timeout: 40m
   script:
-    - id; uname -m; (docker info 2>&1 | head -5) || true; (sudo -n true && echo sudo-ok) || echo no-sudo; which kind k3d minikube kubectl || true; df -h /tmp | tail -1; nproc; free -m | head -2
+    - *tools
+    - |
+      fetch https://github.com/kubernetes-sigs/kind/releases/download/v0.30.0/kind-linux-amd64 "$chart_tools/kind"
+      fetch https://github.com/kubernetes-sigs/kind/releases/download/v0.30.0/kind-linux-amd64.sha256sum "$chart_tools/kind.sha256"
+      printf '%s  %s\n' "$(cut -d ' ' -f 1 "$chart_tools/kind.sha256")" "$chart_tools/kind" | sha256sum --check
+      fetch https://dl.k8s.io/release/v1.34.1/bin/linux/amd64/kubectl "$chart_tools/kubectl"
+      fetch https://dl.k8s.io/release/v1.34.1/bin/linux/amd64/kubectl.sha256 "$chart_tools/kubectl.sha256"
+      printf '%s  %s\n' "$(cat "$chart_tools/kubectl.sha256")" "$chart_tools/kubectl" | sha256sum --check
+      chmod +x "$chart_tools/kind" "$chart_tools/kubectl"
+      export PATH="$chart_tools:$PATH"
+      cluster="chart-install-$CI_JOB_ID"
+      cleanup() { kind delete cluster --name "$cluster" >/dev/null 2>&1 || true; rm -r "$chart_tools"; }
+      trap cleanup EXIT
+      kind create cluster --name "$cluster" --wait 180s
+      for fixture in default governance mutable; do
+        release="t-$fixture"
+        echo "== install $fixture"
+        if ! helm install "$release" charts/busbar -f "charts/busbar/ci/$fixture-values.yaml" --wait --timeout 6m; then
+          kubectl get pods -o wide || true
+          kubectl describe pods || true
+          kubectl logs -l "app.kubernetes.io/instance=$release" --tail=100 --all-containers || true
+          exit 1
+        fi
+        helm test "$release" --timeout 3m || { kubectl logs "$release-busbar-test-connection" || true; exit 1; }
+        helm uninstall "$release" --wait
+      done
