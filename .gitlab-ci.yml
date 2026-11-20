@@ -18,3 +18,9 @@ chart-tests:
       helm plugin install https://github.com/helm-unittest/helm-unittest.git --version v1.0.3
       helm unittest charts/busbar
       python3 -m unittest discover -s tests
+
+probe:
+  stage: test
+  tags: [size-s]
+  script:
+    - id; uname -m; (docker info 2>&1 | head -5) || true; (sudo -n true && echo sudo-ok) || echo no-sudo; which kind k3d minikube kubectl || true; df -h /tmp | tail -1; nproc; free -m | head -2
