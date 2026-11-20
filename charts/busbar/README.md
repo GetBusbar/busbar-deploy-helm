@@ -103,17 +103,18 @@ When `governance.enabled=true`, busbar owns single-writer state, so the chart sw
 not supported.** Stateless (no governance) deployments use a Deployment and may scale out (HPA
 supported).
 
-busbar 1.5.x dissolved the old top-level `governance:` config block (it is now a hard 1.x marker
-the binary refuses to boot) into `store:` plus an admin-tokens identity provider referenced from
-`auth.admin_auth`. The chart renders that shape for you.
+busbar 1.6.0 has no top-level `governance:` config block (the binary refuses it). Governance is a
+required `store:` (a config without one is refused) plus an admin-tokens identity provider
+referenced from `auth.admin_auth`. The chart renders that shape for you.
 
-Every durable store in 1.5.x is a signed **store** plugin, and the `getbusbar/busbar:1.5.3` image
-ships no plugin tarballs (`busbar --list-plugins` prints `no plugin tarballs found`), so
-`governance.store.module` defaults to `memory`: keys, group usage and ledgers are **ephemeral** and
-reset on restart. To get durability, mount the signed store plugin into the pod yourself, set
-`config.plugins.enabled: true` and `config.plugins.dir`, then set `governance.store.module`. The
-chart fails the render if you name a non-`memory` module without wiring the plugin, because busbar
-would otherwise exit 1.
+`memory` is the one store compiled into the binary, so `governance.store.module` defaults to it:
+keys, group usage, the audit log and runtime config mutations are **ephemeral** and reset on
+restart. Every durable store is a signed **store** plugin built against the 1.6.0 SDK (a 1.5.x
+store plugin no longer loads). To get durability, mount the signed store plugin into the pod
+yourself, set `config.plugins.enabled: true` and `config.plugins.dir`, pin the archive's SHA-256 in
+the base `config.plugins.fetch` entry, then set `governance.store.module`. The chart fails the
+render if you name a non-`memory` module without `config.plugins.enabled`, because busbar would
+otherwise refuse to boot.
 
 ## Examples
 
