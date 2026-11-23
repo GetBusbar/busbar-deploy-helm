@@ -1,0 +1,61 @@
+suite: plaintext data listener acceptance is the operator's choice
+templates: [configmap.yaml]
+values: [../ci/default-values.yaml]
+tests:
+  - it: dataTLS on renders no plaintext acceptance
+    set:
+      dataTLS.enabled: true
+      dataTLS.existingSecret: data-cert
+      dataTLS.acceptPlaintext: false
+    asserts:
+      - notMatchRegex:
+          path: data["config.yaml"]
+          pattern: 'listen_insecure_transport'
+  - it: acceptPlaintext=true renders the acceptance with the given reason
+    set:
+      dataTLS.acceptPlaintext: true
+      dataTLS.plaintextReason: TLS ends at the mesh sidecar
+    asserts:
+      - matchRegex:
+          path: data["config.yaml"]
+          pattern: 'listen_insecure_transport: \{ accept: \[plaintext\], reason: "TLS ends at the mesh sidecar" \}'
+  - it: neither dataTLS nor acceptPlaintext fails the render naming both ways without internal ticket IDs
+    set:
+      dataTLS.enabled: false
+      dataTLS.acceptPlaintext: false
+    asserts:
+      - failedTemplate:
+          errorPattern: '(?s)without TLS unless you accept the plaintext in writing\. The chart.*dataTLS\.enabled=true,dataTLS\.existingSecret=<secret>.*dataTLS\.acceptPlaintext=true'
+  - it: a user-supplied acceptance satisfies the guard and is the only one rendered
+    set:
+      dataTLS.acceptPlaintext: false
+      config.listen_insecure_transport:
+        accept: [plaintext]
+        reason: operator wrote this
+    asserts:
+      - matchRegex:
+          path: data["config.yaml"]
+          pattern: 'reason: operator wrote this'
+      - notMatchRegex:
+          path: data["config.yaml"]
+          pattern: 'reason: "chart: operator accepted plaintext'
+  - it: acceptPlaintext=true does not render a duplicate acceptance when user config already supplies one
+    set:
+      dataTLS.acceptPlaintext: true
+      config.listen_insecure_transport:
+        accept: [plaintext]
+        reason: operator wrote this
+    asserts:
+      - matchRegex:
+          path: data["config.yaml"]
+          pattern: 'reason: operator wrote this'
+      - notMatchRegex:
+          path: data["config.yaml"]
+          pattern: 'reason: "chart: operator accepted plaintext'
+  - it: records plaintext acceptance without claiming that the Service terminates TLS
+    set:
+      dataTLS.acceptPlaintext: true
+    asserts:
+      - matchRegex:
+          path: data["config.yaml"]
+          pattern: 'reason: "chart: operator accepted plaintext on the pod listener\. The ClusterIP Service forwards TCP without TLS termination\."'

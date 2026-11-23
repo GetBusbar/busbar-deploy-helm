@@ -1,0 +1,200 @@
+suite: secure defaults
+templates:
+  - deployment.yaml
+  - statefulset.yaml
+  - configmap.yaml
+  - secret.yaml
+values:
+  - ../ci/default-values.yaml
+tests:
+  - it: pod runs non-root as uid/gid 65532
+    template: deployment.yaml
+    asserts:
+      - equal:
+          path: spec.template.spec.automountServiceAccountToken
+          value: false
+      - equal:
+          path: spec.template.spec.securityContext.runAsNonRoot
+          value: true
+      - equal:
+          path: spec.template.spec.securityContext.runAsUser
+          value: 65532
+      - equal:
+          path: spec.template.spec.securityContext.runAsGroup
+          value: 65532
+      - equal:
+          path: spec.template.spec.securityContext.seccompProfile.type
+          value: RuntimeDefault
+  - it: container is non-root uid 65532, read-only rootfs, no privilege escalation, all caps dropped
+    template: deployment.yaml
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].securityContext.runAsNonRoot
+          value: true
+      - equal:
+          path: spec.template.spec.containers[0].securityContext.runAsUser
+          value: 65532
+      - equal:
+          path: spec.template.spec.containers[0].securityContext.readOnlyRootFilesystem
+          value: true
+      - equal:
+          path: spec.template.spec.containers[0].securityContext.allowPrivilegeEscalation
+          value: false
+      - equal:
+          path: spec.template.spec.containers[0].securityContext.capabilities.drop
+          value: [ALL]
+      - equal:
+          path: spec.template.spec.containers[0].securityContext.seccompProfile.type
+          value: RuntimeDefault
+  - it: statefulset enforces RuntimeDefault seccompProfile on pod and container
+    template: statefulset.yaml
+    set:
+      governance.enabled: true
+      governance.acceptEphemeralMemory: true
+      governance.persistence.mountPath: /data
+      secrets.data.ADMIN_TOKEN_SHA256: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    asserts:
+      - equal:
+          path: spec.template.spec.securityContext.seccompProfile.type
+          value: RuntimeDefault
+      - equal:
+          path: spec.template.spec.containers[0].securityContext.seccompProfile.type
+          value: RuntimeDefault
+  - it: rejects the removed adminInsecure value at schema validation
+    template: configmap.yaml
+    set:
+      adminInsecure: true
+    asserts:
+      - failedTemplate:
+          errorPattern: additional properties 'adminInsecure' not allowed
+  - it: refuses an exposed admin plane without mTLS
+    template: deployment.yaml
+    set:
+      service.admin.enabled: true
+    asserts:
+      - failedTemplate:
+          errorPattern: 'this chart does not allow disabling admin mTLS via admin_require_mtls: false'
+  - it: blocks config.admin_require_mtls=false in inline config
+    template: deployment.yaml
+    set:
+      config.admin_require_mtls: false
+    asserts:
+      - failedTemplate:
+          errorPattern: config\.admin_require_mtls=false is blocked by this chart
+  - it: configures graceful termination and preStop drain sleep by default
+    template: deployment.yaml
+    capabilities:
+      majorVersion: "1"
+      minorVersion: "30"
+    asserts:
+      - equal:
+          path: spec.template.spec.terminationGracePeriodSeconds
+          value: 60
+      - equal:
+          path: spec.template.spec.containers[0].lifecycle.preStop.sleep.seconds
+          value: 5
+  - it: omits the preStop sleep before Kubernetes 1.30 (PodLifecycleSleepAction is off by default)
+    template: deployment.yaml
+    capabilities:
+      majorVersion: "1"
+      minorVersion: "29"
+    asserts:
+      - equal:
+          path: spec.template.spec.terminationGracePeriodSeconds
+          value: 60
+      - notExists:
+          path: spec.template.spec.containers[0].lifecycle
+  - it: allows customizing terminationGracePeriodSeconds and disabling preStop sleep
+    template: deployment.yaml
+    capabilities:
+      majorVersion: "1"
+      minorVersion: "30"
+    set:
+      terminationGracePeriodSeconds: 120
+      preStopSleepSeconds: 0
+    asserts:
+      - equal:
+          path: spec.template.spec.terminationGracePeriodSeconds
+          value: 120
+      - notExists:
+          path: spec.template.spec.containers[0].lifecycle
+  - it: bounds the /tmp emptyDir sizeLimit by default and allows overriding it
+    template: deployment.yaml
+    asserts:
+      - contains:
+          path: spec.template.spec.volumes
+          content:
+            name: tmp
+            emptyDir:
+              sizeLimit: 256Mi
+  - it: honors custom tmpVolume.sizeLimit
+    template: deployment.yaml
+    set:
+      tmpVolume.sizeLimit: 512Mi
+    asserts:
+      - contains:
+          path: spec.template.spec.volumes
+          content:
+            name: tmp
+            emptyDir:
+              sizeLimit: 512Mi
+  - it: supports immutable image.digest pinning with or without image.tag
+    template: deployment.yaml
+    set:
+      image.tag: ""
+      image.digest: sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].image
+          value: getbusbar/busbar@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
+  - it: supports image.tag combined with image.digest and normalizes leading @
+    template: deployment.yaml
+    set:
+      image.tag: 1.6.0
+      image.digest: "@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].image
+          value: getbusbar/busbar:1.6.0@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
+  - it: rejects malformed image.digest via values.schema.json
+    template: deployment.yaml
+    set:
+      image.digest: not-a-digest
+    asserts:
+      - failedTemplate:
+          errorPattern: digest
+  - it: refuses unquoted numeric secret values without leaking the value
+    template: secret.yaml
+    set:
+      secrets.data.PIN: 123456789012
+    asserts:
+      - failedTemplate:
+          errorPattern: '^secrets\.data\.PIN must be quoted as a string \(unquoted numeric values may be altered by YAML parsing\)$'
+  - it: refuses unquoted octal and decimal secret values that YAML parsing alters
+    template: secret.yaml
+    set:
+      secrets.data.ORG_PIN: 0755
+    asserts:
+      - failedTemplate:
+          errorPattern: '^secrets\.data\.ORG_PIN must be quoted as a string \(unquoted numeric values may be altered by YAML parsing\)$'
+  - it: refuses unquoted floating-point secret values that drop trailing zeros
+    template: secret.yaml
+    set:
+      secrets.data.API_VERSION: 1.50
+    asserts:
+      - failedTemplate:
+          errorPattern: '^secrets\.data\.API_VERSION must be quoted as a string \(unquoted numeric values may be altered by YAML parsing\)$'
+  - it: accepts parent-chart dependency condition enabled key in values.schema.json
+    template: deployment.yaml
+    set:
+      enabled: true
+    asserts:
+      - hasDocuments:
+          count: 1
+  - it: refuses boolean and list values in secrets.data
+    template: secret.yaml
+    set:
+      secrets.data.FLAG: true
+    asserts:
+      - failedTemplate:
+          errorPattern: '^secrets\.data\.FLAG must be a string'
