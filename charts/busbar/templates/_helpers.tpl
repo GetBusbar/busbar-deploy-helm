@@ -132,6 +132,12 @@ wiring plugins yourself is an exit-1 config.
 {{- end -}}
 {{- end -}}
 {{- end -}}
+{{- /* The PVC mounts at the directory of dbPath, so that directory must be absolute and
+       must not land on or above a path the pod already mounts (/tmp, /etc/busbar). */ -}}
+{{- $dbDir := dir .Values.governance.dbPath -}}
+{{- if or (not (isAbs .Values.governance.dbPath)) (has $dbDir (list "/" "/etc" "/tmp" "/etc/busbar")) (hasPrefix "/etc/busbar/" $dbDir) -}}
+{{ fail (printf "\n\ngovernance.dbPath=%q puts the governance PVC mount at %q. The PVC is mounted at the directory of dbPath, which must be an absolute path that is not \"/\", \"/etc\", \"/tmp\" or under /etc/busbar (the pod already mounts those).\n\nFix: --set governance.dbPath=/var/lib/busbar/governance.db\n" .Values.governance.dbPath $dbDir) }}
+{{- end -}}
 {{- $storeModule := .Values.governance.store.module | default "memory" -}}
 {{- if and (not .Values.existingConfigMap) (not (hasKey $cfg "store")) (ne $storeModule "memory") -}}
 {{- $plugins := (default dict .Values.config).plugins | default dict -}}
@@ -170,8 +176,6 @@ config the user actually needs instead of shipping a CrashLoopBackOff.
 {{- fail (printf "config.%s is chart-managed; configure service/adminTLS/dataTLS values instead" $key) -}}
 {{- end -}}
 {{- end -}}
-{{- end -}}
-{{- if not .Values.existingConfigMap -}}
 {{- if not .Values.config -}}
 {{ fail "\n\n`config` is REQUIRED and is empty.\n\nbusbar is a gateway in front of upstream LLM providers: with no `providers` map it exits 1 at boot with\n  [error] config.yaml: invalid YAML: missing field `providers`\nso there is no bootable zero-config default and the chart refuses to render one.\n\nSupply a busbar 1.6 config, e.g. in a values file:\n\n  secrets:\n    data:\n      ANTHROPIC_KEY: sk-ant-...\n      BUSBAR_ADMIN_TOKEN: a-long-random-admin-token\n  config:\n    identity-providers:\n      admin-tokens:\n        module: admin-tokens\n        token: { env: BUSBAR_ADMIN_TOKEN }\n    auth:\n      chain: []\n      admin_auth: [admin-tokens]\n    providers:\n      anthropic:\n        api_key: { env: ANTHROPIC_KEY }\n    models:\n      claude:\n        provider: anthropic\n    pools:\n      default:\n        members:\n          - model: claude\n\nNote `auth.chain: []` is an OPEN RELAY and is for a first boot only; set a real\nauth chain before you expose the data plane.\n\nOr point the chart at a config you already manage with `existingConfigMap`.\n" }}
 {{- end -}}

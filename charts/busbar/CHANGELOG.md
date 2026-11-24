@@ -13,6 +13,13 @@
 - The governance StatefulSet name is capped at 52 characters, so the controller's
   `controller-revision-hash` pod label fits in 63. Longer names previously rendered but never
   created a pod.
+- With governance enabled, a `governance.dbPath` that is relative, sits at `/`, or whose
+  directory is `/etc`, `/tmp` or under `/etc/busbar` now fails the render. The PVC mounts at that
+  directory, so these previously rendered a pod the API server rejects (duplicate or invalid
+  mountPath) or shadowed the image's `/etc/busbar` files.
+- The values schema types `config.config`, `config.auth`, `config.identity-providers` and
+  `config.plugins` as maps (or null), so a scalar or list there gets a schema error naming the key instead
+  of a template type error.
 - `config.tls` is always chart-managed (use `dataTLS`); set alone it left the probes and the
   helm test speaking HTTP to an HTTPS listener.
 - A missing governance admin token key now gets the detailed error naming the key, and
@@ -25,11 +32,9 @@
 - `checksum/config` and `checksum/secret` hash only the rendered data, so a chart or appVersion
   bump with unchanged config no longer rolls the pods. The checksum format changes once, so the
   upgrade to this chart rolls them one last time.
-- NOTES report the user's `config.config.overlay.file` in overlay mode, and no longer tell a
-  `config.store` user to set `governance.store.module`.
+- NOTES no longer tell a `config.store` user to set `governance.store.module`.
 - NOTES no longer fail when `configMutability` is null (they apply the same `locked` default as
-  the ConfigMap), report no file when `config.config.overlay` sets none, and use `curl -k` for
-  the health hints when the data listener terminates TLS.
+  the ConfigMap), and use `curl -k` for the health hints when the data listener terminates TLS.
 - NOTES report the effective store module and config lock when they come from `config` or an
   `existingConfigMap`.
 - `bump_chart.py` exits 2 (not 1, "not newer") for malformed versions and warns when it cannot
