@@ -1,0 +1,36 @@
+# The shipped memory limit is 1Gi on both workloads. This suite also pins that the limit change
+# renders no audit key: the chart writes no audit block until the engine parses it.
+suite: workload memory limit
+templates: [configmap.yaml, deployment.yaml, statefulset.yaml]
+values: [../ci/default-values.yaml]
+tests:
+  - it: ships a 1Gi memory limit on the Deployment
+    template: deployment.yaml
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].resources.limits.memory
+          value: 1Gi
+  - it: ships a 1Gi memory limit on the governance StatefulSet
+    template: statefulset.yaml
+    values: [../ci/governance-values.yaml]
+    set:
+      governance.enabled: true
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].resources.limits.memory
+          value: 1Gi
+  - it: renders no audit key on the stateless path
+    template: configmap.yaml
+    asserts:
+      - notMatchRegex:
+          path: data["config.yaml"]
+          pattern: 'audit:'
+  - it: renders no audit key with governance on
+    template: configmap.yaml
+    values: [../ci/governance-values.yaml]
+    set:
+      governance.enabled: true
+    asserts:
+      - notMatchRegex:
+          path: data["config.yaml"]
+          pattern: 'audit:'
