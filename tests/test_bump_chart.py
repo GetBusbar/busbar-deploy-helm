@@ -29,6 +29,17 @@ class BumpChartTest(unittest.TestCase):
                 result = subprocess.run([sys.executable, str(SCRIPT), *arguments], capture_output=True)
                 self.assertEqual(result.returncode, expected)
 
+    def test_prerelease_precedence_follows_semver_11(self):
+        # SemVer 2.0.0 section 11.4: each version is newer than the one before it.
+        ordered = ['1.0.0-1', '1.0.0-alpha', '1.0.0-alpha.1', '1.0.0-alpha.beta', '1.0.0-beta',
+                   '1.0.0-beta.2', '1.0.0-beta.11', '1.0.0-rc', '1.0.0-rc.1', '1.0.0']
+        for older, newer in zip(ordered, ordered[1:]):
+            with self.subTest(older=older, newer=newer):
+                forward = subprocess.run([sys.executable, str(SCRIPT), '--is-newer', older, newer], capture_output=True)
+                backward = subprocess.run([sys.executable, str(SCRIPT), '--is-newer', newer, older], capture_output=True)
+                self.assertEqual(forward.returncode, 0)
+                self.assertEqual(backward.returncode, 1)
+
     def test_release_advances_prerelease(self):
         status, _, after = self.bump('1.6.0-rc.1', '1.6.0')
         self.assertEqual(status, 0)

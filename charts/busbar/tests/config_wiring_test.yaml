@@ -144,3 +144,78 @@ tests:
       - notMatchRegex:
           path: data["config.yaml"]
           pattern: 'locked:'
+  - it: locked mode (the default) renders config.locked true
+    asserts:
+      - matchRegex:
+          path: data["config.yaml"]
+          pattern: 'config:\s+locked: true'
+  - it: rejects a non-memory governance store without the plugin subsystem
+    set:
+      governance.store.module: sqlite
+    asserts:
+      - failedTemplate:
+          errorPattern: 'config\.plugins\.enabled is not true'
+  - it: wires a plugin store's db_path from governance.dbPath
+    set:
+      governance.store.module: sqlite
+      config.plugins.enabled: true
+    asserts:
+      - matchRegex:
+          path: data["config.yaml"]
+          pattern: 'store:\s+module: sqlite\s+settings:\s+db_path: /var/lib/busbar/governance.db'
+  - it: keeps the user's auth chain beside the injected admin_auth
+    set:
+      config.auth.chain: [client-keys]
+    asserts:
+      - matchRegex:
+          path: data["config.yaml"]
+          pattern: 'auth:\s+admin_auth:\s+- admin-tokens\s+chain:\s+- client-keys'
+  - it: rejects a non-map config.config with a schema type error
+    set:
+      config.config: locked
+    asserts:
+      - failedTemplate:
+          errorPattern: object
+  - it: rejects a non-map config.auth with a schema type error
+    set:
+      config.auth: [admin-tokens]
+    asserts:
+      - failedTemplate:
+          errorPattern: object
+  - it: rejects a relative governance.dbPath
+    set:
+      governance.dbPath: governance.db
+    asserts:
+      - failedTemplate:
+          errorPattern: 'governance\.dbPath'
+  - it: rejects a governance.dbPath whose directory the pod already mounts
+    set:
+      governance.dbPath: /tmp/governance.db
+    asserts:
+      - failedTemplate:
+          errorPattern: 'governance\.dbPath'
+  - it: rejects a governance.dbPath at the filesystem root
+    set:
+      governance.dbPath: /governance.db
+    asserts:
+      - failedTemplate:
+          errorPattern: 'governance\.dbPath'
+  - it: rejects a governance.dbPath under /etc/busbar
+    set:
+      governance.dbPath: /etc/busbar/state/governance.db
+    asserts:
+      - failedTemplate:
+          errorPattern: 'governance\.dbPath'
+  - it: rejects a governance.dbPath that would mount over /etc
+    set:
+      governance.dbPath: /etc/governance.db
+    asserts:
+      - failedTemplate:
+          errorPattern: 'governance\.dbPath'
+  - it: still accepts a null config.auth
+    set:
+      governance.enabled: false
+      config.auth: null
+    asserts:
+      - hasDocuments:
+          count: 1

@@ -1,0 +1,21 @@
+suite: pod disruption budget
+templates: [pdb.yaml]
+values: [../ci/default-values.yaml]
+tests:
+  - it: renders no PDB by default
+    asserts:
+      - hasDocuments:
+          count: 0
+  - it: selects the workload pods with the configured minAvailable
+    set:
+      podDisruptionBudget.enabled: true
+      podDisruptionBudget.minAvailable: 2
+    asserts:
+      - equal:
+          path: spec.minAvailable
+          value: 2
+      - equal:
+          path: spec.selector.matchLabels
+          value:
+            app.kubernetes.io/name: busbar
+            app.kubernetes.io/instance: RELEASE-NAME

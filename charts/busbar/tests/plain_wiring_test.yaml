@@ -80,3 +80,32 @@ tests:
       - equal:
           path: spec.ingress[1]
           value: {ports: [{protocol: TCP, port: 8080}]}
+  - it: exposes the named admin container port the admin Service targets
+    template: deployment.yaml
+    set:
+      service.admin.enabled: true
+      adminTLS.enabled: true
+      adminTLS.existingSecret: admin-cert
+      adminTLS.clientCASecret: admin-ca
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].ports
+          content:
+            name: admin
+            containerPort: 8081
+            protocol: TCP
+  - it: leaves replicas to the HPA when autoscaling is enabled
+    template: deployment.yaml
+    set:
+      autoscaling.enabled: true
+    asserts:
+      - notExists:
+          path: spec.replicas
+  - it: sets replicas from replicaCount without autoscaling
+    template: deployment.yaml
+    set:
+      replicaCount: 3
+    asserts:
+      - equal:
+          path: spec.replicas
+          value: 3
