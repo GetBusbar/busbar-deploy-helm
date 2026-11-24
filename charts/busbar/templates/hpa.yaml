@@ -1,15 +1,16 @@
 {{- if and .Values.autoscaling.enabled (not .Values.governance.enabled) -}}
+{{- $fullName := include "busbar.fullname" . -}}
 apiVersion: autoscaling/v2
 kind: HorizontalPodAutoscaler
 metadata:
-  name: {{ include "busbar.fullname" . }}
+  name: {{ $fullName }}
   labels:
     {{- include "busbar.labels" . | nindent 4 }}
 spec:
   scaleTargetRef:
     apiVersion: apps/v1
     kind: Deployment
-    name: {{ include "busbar.fullname" . }}
+    name: {{ $fullName }}
   minReplicas: {{ .Values.autoscaling.minReplicas }}
   maxReplicas: {{ .Values.autoscaling.maxReplicas }}
   metrics:

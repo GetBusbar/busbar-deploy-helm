@@ -2,14 +2,15 @@
 {{- if not (.Capabilities.APIVersions.Has "cert-manager.io/v1") }}
 {{- fail "adminTLS.certManager.enabled=true requires the cert-manager.io/v1 API (cert-manager must be installed in the cluster)." }}
 {{- end }}
+{{- $adminServiceName := include "busbar.serviceName" (dict "root" . "suffix" "-admin") -}}
 apiVersion: cert-manager.io/v1
 kind: Certificate
 metadata:
-  name: {{ include "busbar.serviceName" (dict "root" . "suffix" "-admin") }}
+  name: {{ $adminServiceName }}
   labels:
     {{- include "busbar.labels" . | nindent 4 }}
 spec:
-  secretName: {{ include "busbar.serviceName" (dict "root" . "suffix" "-admin") }}-tls
+  secretName: {{ $adminServiceName }}-tls
   duration: 2160h
   renewBefore: 360h
   privateKey:
@@ -18,9 +19,9 @@ spec:
   usages:
     - server auth
   dnsNames:
-    - {{ include "busbar.serviceName" (dict "root" . "suffix" "-admin") }}
-    - {{ include "busbar.serviceName" (dict "root" . "suffix" "-admin") }}.{{ .Release.Namespace }}.svc
-    - {{ include "busbar.serviceName" (dict "root" . "suffix" "-admin") }}.{{ .Release.Namespace }}.svc.cluster.local
+    - {{ $adminServiceName }}
+    - {{ $adminServiceName }}.{{ .Release.Namespace }}.svc
+    - {{ $adminServiceName }}.{{ .Release.Namespace }}.svc.cluster.local
   issuerRef:
     name: {{ required "adminTLS.certManager.issuerRef.name is required when certManager is enabled" .Values.adminTLS.certManager.issuerRef.name }}
     kind: {{ .Values.adminTLS.certManager.issuerRef.kind }}

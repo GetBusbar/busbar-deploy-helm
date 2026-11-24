@@ -14,38 +14,28 @@ them, so a user's `config: { locked: false }` would otherwise be silently
 flipped back to true.
 */ -}}
 {{- $userCfg := .Values.config | default dict -}}
-{{- $userCfgSection := dict -}}
-{{- if hasKey $userCfg "config" -}}
-{{- $userCfgSection = $userCfg.config | default dict -}}
-{{- end -}}
-{{- $userAuth := dict -}}
-{{- if hasKey $userCfg "auth" -}}
-{{- $userAuth = $userCfg.auth | default dict -}}
-{{- end -}}
+{{- $userCfgSection := get $userCfg "config" | default dict -}}
 {{- $add := dict -}}
 {{- $mut := .Values.configMutability | default dict -}}
 {{- $mode := $mut.mode | default "locked" -}}
 {{- if hasKey $userCfgSection "overlay" -}}
 {{- fail "\n\n.Values.config.config.overlay is not part of the busbar 1.6 config grammar and the engine refuses it. Remove it; use config.locked (and a Store) instead.\n" -}}
 {{- end -}}
-{{- $cfgSection := dict -}}
 {{- if eq $mode "locked" -}}
 {{- if not (hasKey $userCfgSection "locked") -}}
-{{- $_ := set $cfgSection "locked" true -}}
+{{- $_ := set $add "config" (dict "locked" true) -}}
 {{- end -}}
 {{- else if eq $mode "overlay" -}}
 {{- fail "\n\nconfigMutability.mode \"overlay\" was removed: busbar 1.6 refuses config.overlay (config now lives in config.yaml and the Store). For admin-API config mutation set configMutability.mode=none and config.config.locked=false.\n" -}}
 {{- else if ne $mode "none" -}}
 {{- fail (printf "\n\nconfigMutability.mode must be \"locked\" or \"none\" (got %q).\n" $mode) -}}
 {{- end -}}
-{{- if $cfgSection -}}
-{{- $_ := set $add "config" $cfgSection -}}
-{{- end -}}
 {{- if .Values.governance.enabled -}}
-{{- if and (not (hasKey $userAuth "admin_auth")) (not (hasKey (index $userCfg "identity-providers" | default dict) "admin-tokens")) -}}
+{{- $userAuth := get $userCfg "auth" | default dict -}}
+{{- if not (hasKey $userAuth "admin_auth") -}}
+{{- if not (hasKey (index $userCfg "identity-providers" | default dict) "admin-tokens") -}}
 {{- $_ := set $add "identity-providers" (dict "admin-tokens" (dict "module" "admin-tokens" "token" (dict "env" .Values.governance.adminTokenEnv))) -}}
 {{- end -}}
-{{- if not (hasKey $userAuth "admin_auth") -}}
 {{- $_ := set $add "auth" (dict "admin_auth" (list "admin-tokens")) -}}
 {{- end -}}
 {{- if not (hasKey $userCfg "store") -}}

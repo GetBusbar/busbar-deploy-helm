@@ -5,8 +5,8 @@ is backed by a volumeClaimTemplate in the StatefulSet, so mounting it here is
 correct for both when the "governance-data" volume/claim exists.
 */}}
 {{- define "busbar.podSpec" -}}
-{{- $configMapName := .Values.existingConfigMap | default (include "busbar.fullname" .) -}}
-{{- $secretName := .Values.secrets.existingSecret | default (include "busbar.fullname" .) -}}
+{{- $fullName := include "busbar.fullname" . -}}
+{{- $mountProviders := or .Values.providersCatalog (and .Values.existingConfigMap .Values.existingConfigMapHasProviders) -}}
 metadata:
   labels:
     {{- include "busbar.selectorLabels" . | nindent 4 }}
@@ -40,14 +40,14 @@ spec:
       env:
         - name: BUSBAR_CONFIG
           value: /etc/busbar/config.yaml
-        {{- if or .Values.providersCatalog (and .Values.existingConfigMap .Values.existingConfigMapHasProviders) }}
+        {{- if $mountProviders }}
         - name: BUSBAR_PROVIDERS
           value: /etc/busbar/providers.yaml
         {{- end }}
       {{- if or (and .Values.secrets.create .Values.secrets.data) .Values.secrets.existingSecret }}
       envFrom:
         - secretRef:
-            name: {{ $secretName }}
+            name: {{ .Values.secrets.existingSecret | default $fullName }}
       {{- end }}
       ports:
         - name: data
@@ -85,7 +85,7 @@ spec:
           mountPath: /etc/busbar/config.yaml
           subPath: config.yaml
           readOnly: true
-        {{- if or .Values.providersCatalog (and .Values.existingConfigMap .Values.existingConfigMapHasProviders) }}
+        {{- if $mountProviders }}
         - name: config
           mountPath: /etc/busbar/providers.yaml
           subPath: providers.yaml
@@ -115,7 +115,7 @@ spec:
   volumes:
     - name: config
       configMap:
-        name: {{ $configMapName }}
+        name: {{ .Values.existingConfigMap | default $fullName }}
     - name: tmp
       emptyDir: {}
     {{- if .Values.adminTLS.enabled }}
