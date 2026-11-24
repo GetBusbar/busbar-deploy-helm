@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **Default memory limit raised from 256Mi to 1Gi** on the Deployment and the governance StatefulSet, to leave room for the engine's in-RAM audit buffer. A `resources.limits.memory` you set still wins.
+
 - **BREAKING: `configMutability.mode=overlay` and `configMutability.overlayFile` removed.** busbar 1.6 refuses `config.overlay` (config lives in config.yaml and the Store). The chart now fails the render for `mode: overlay` (the schema enum rejects it) and for a user-set `config.config.overlay`. For admin-API config mutation use `configMutability.mode=none` with `config.config.locked: false`. `ci/overlay-values.yaml` is replaced by `ci/mutable-values.yaml`; values.yaml, NOTES and READMEs describe 1.6.
 
 - **Governance StatefulSet upgrades no longer fail on every chart release.** The
