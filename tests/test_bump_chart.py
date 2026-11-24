@@ -20,6 +20,9 @@ class BumpChartTest(unittest.TestCase):
         for arguments, expected in [
             (["--is-newer", "1.6.0-rc.1", "1.6.0"], 0),
             (["--is-newer", "1.6.0", "1.6.0-rc.1"], 1),
+            (["--is-newer", "1.6.0", "1.6.0"], 1),
+            (["--is-newer", "1.6.0+one", "1.6.0+two"], 1),
+            (["--is-newer", "1.6.0-rc.1", "1.6.0-rc.1"], 1),
             (["--validate", "1.6.0"], 0),
             (["--validate", "1.6.0\nact=yes"], 2),
             (["--is-newer", "1.6.0", "v1.7.0"], 2),

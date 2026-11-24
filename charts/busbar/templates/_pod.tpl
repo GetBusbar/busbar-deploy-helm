@@ -1,8 +1,8 @@
 {{/*
 The shared pod spec used by both the Deployment (stateless) and the
 StatefulSet (governance). Governance adds a governance-data volumeMount which
-is backed by a volumeClaimTemplate in the StatefulSet, so mounting it here is
-correct for both when the "governance-data" volume/claim exists.
+is backed by a volumeClaimTemplate in the StatefulSet; the mount is rendered only
+when governance.enabled, so the Deployment never carries it.
 */}}
 {{- define "busbar.podSpec" -}}
 {{- $fullName := include "busbar.fullname" . -}}
