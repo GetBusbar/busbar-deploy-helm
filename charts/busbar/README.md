@@ -237,7 +237,7 @@ networkPolicy:
 | `nodeSelector` | Node selector | `{}` |
 | `tolerations` | Tolerations | `[]` |
 | `affinity` | Affinity | `{}` |
-| `config` | **Required.** Structured map rendered to `config.yaml` (chart manages `listen`, `admin_listen`, `tls` and `admin_tls`; setting them here fails the render) | `{}` (fails the render) |
+| `config` | **Required.** Structured map rendered to `config.yaml` (chart manages `listen`, `admin_listen`, `tls`, and `admin_tls` when `adminTLS.enabled`; setting a managed key here fails the render) | `{}` (fails the render) |
 | `configMutability.mode` | `locked` / `none` (see [Config mutability](#config-mutability)) | `locked` |
 | `providersCatalog` | Optional map rendered to `providers.yaml` (else the image's catalog is used) | `{}` |
 | `existingConfigMap` | Use an existing ConfigMap instead of rendering config | `""` |

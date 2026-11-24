@@ -50,9 +50,10 @@ With `governance.enabled=true`, busbar owns single-writer state, so the chart de
 **StatefulSet with a PVC and `replicas: 1`**. Horizontal scale of a shared single-writer store is
 not supported. Stateless (no-governance) deployments use a Deployment and support the HPA.
 
-busbar 1.5.x moved every durable store behind a signed **store** plugin, and the
-`getbusbar/busbar:1.5.3` image ships no plugin tarballs, so `governance.store.module` defaults to
-`memory` (ephemeral). Naming any other module without also wiring `config.plugins` fails the render.
+`memory` is the one store compiled into busbar 1.6.0, so `governance.store.module` defaults to it
+(ephemeral). Every durable store is a signed **store** plugin built against the 1.6.0 SDK (a 1.5.x
+store plugin no longer loads) that you mount yourself; naming any other module without also wiring
+`config.plugins` fails the render.
 
 ## Contributing
 

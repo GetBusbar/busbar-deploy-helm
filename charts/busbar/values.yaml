@@ -84,10 +84,10 @@ affinity: {}
 
 # -- The busbar deploy config (config.yaml). Rendered into a ConfigMap and
 # mounted at /etc/busbar/config.yaml (env BUSBAR_CONFIG). The chart ALWAYS
-# injects `listen` (data plane) and `admin_listen` (admin plane) into this
-# map, plus `tls` (dataTLS) and `admin_tls` (adminTLS), so do not set them
-# here: the render fails if you do. They are managed by the chart from the
-# listener wiring below.
+# manages `listen` (data plane), `admin_listen` (admin plane) and `tls`
+# (dataTLS), and also `admin_tls` when adminTLS.enabled=true, so do not set
+# them here: the render fails if you do. They are managed by the chart from
+# the listener wiring below.
 #
 # REQUIRED. There is no meaningful zero-config busbar: the gateway is a proxy
 # in front of upstream LLM providers, and busbar refuses to boot without
@@ -181,8 +181,9 @@ secrets:
 # busbar 1.6.0 has no top-level `governance:` config block: the binary refuses
 # it. Governance is a REQUIRED `store:` plus an admin-tokens identity provider
 # wired through `auth.admin_auth`. This values block is the chart-level switch
-# that renders that 1.6.0 shape (the chart always renders a `store:`, because
-# busbar 1.6.0 refuses a config without one: BUSBAR-3120).
+# that renders that 1.6.0 shape: with governance enabled the chart renders a
+# `store:` (governance.store.module below) unless you set `config.store`
+# yourself. With governance disabled the chart renders no `store:`.
 governance:
   # -- Enable governance: an admin-tokens identity provider on `auth.admin_auth`,
   # a durable-store slot, and a single-writer workload. Switches the workload to
