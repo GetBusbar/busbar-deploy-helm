@@ -66,14 +66,14 @@ securityContext:
   seccompProfile:
     type: RuntimeDefault
 
-# -- Resource requests and limits.
+# -- Resource requests and limits. The memory limit is 1Gi on both workloads (it was 256Mi).
 resources:
   requests:
     cpu: 100m
     memory: 64Mi
   limits:
     cpu: "1"
-    memory: 256Mi
+    memory: 1Gi
 
 # -- Node selector for pod scheduling.
 nodeSelector: {}
