@@ -311,7 +311,9 @@ podDisruptionBudget:
   # -- Minimum available pods during disruption.
   minAvailable: 1
 
-# -- Restart pods on ConfigMap/Secret change via a checksum annotation. When
+# -- Restart pods when the chart-rendered ConfigMap/Secret changes, via a checksum
+# annotation. Only what the chart renders is hashed: with existingConfigMap or
+# secrets.existingSecret, roll the pods yourself after changing them. When
 # false, changing config requires a manual rollout. ConfigMap subPath mounts
 # do not receive updates, so POST /config/reload alone cannot load new values.
 reloadOnConfigChange: true

@@ -140,7 +140,7 @@ wiring plugins yourself is an exit-1 config.
 {{- end -}}
 {{- $storeModule := .Values.governance.store.module | default "memory" -}}
 {{- if and (not .Values.existingConfigMap) (not (hasKey $cfg "store")) (ne $storeModule "memory") -}}
-{{- $plugins := (default dict .Values.config).plugins | default dict -}}
+{{- $plugins := $cfg.plugins | default dict -}}
 {{- if not $plugins.enabled -}}
 {{ fail (printf "\n\ngovernance.store.module=%q is a store PLUGIN, but config.plugins.enabled is not true, so busbar would exit 1 at boot:\n  [error] store.module: %q requires the plugin subsystem, but plugins.enabled is false (the default).\n\nOnly the memory store is compiled into busbar 1.6.0; every durable store is a signed store plugin built against the 1.6.0 SDK, so the chart cannot supply one for you.\n\nFix one of:\n  --set governance.store.module=memory   (ephemeral: keys, group usage and ledgers reset on restart)\n  mount the signed %q store plugin into the pod and set config.plugins.enabled=true plus config.plugins.dir to that path\n" $storeModule $storeModule $storeModule) }}
 {{- end -}}

@@ -81,8 +81,10 @@ the chart fails the render if it is set. `configMutability.mode`:
 `config.config.locked: false`). `locked` is the default because a Helm release **is** a GitOps
 deployment. Anything you set under `.Values.config.config` wins over the chart's value in every mode.
 
-ConfigMap files use `subPath` mounts: when `reloadOnConfigChange=false`, roll the pods after changing
-the ConfigMap; `/config/reload` alone cannot see updated ConfigMap files.
+ConfigMap files use `subPath` mounts: when `reloadOnConfigChange=false`, or when you change an
+`existingConfigMap` / `secrets.existingSecret` (the chart only hashes what it renders), roll the pods
+after changing them; env vars and `subPath` files are only read at pod start, so `/config/reload`
+alone cannot see the change.
 
 ## Admin plane
 
@@ -279,4 +281,4 @@ networkPolicy:
 | `autoscaling.targetCPUUtilizationPercentage` | HPA target CPU | `80` |
 | `podDisruptionBudget.enabled` | Create a PodDisruptionBudget | `false` |
 | `podDisruptionBudget.minAvailable` | PDB minAvailable | `1` |
-| `reloadOnConfigChange` | Roll pods on config/secret change (checksum) | `true` |
+| `reloadOnConfigChange` | Roll pods when the chart-rendered ConfigMap/Secret changes (checksum) | `true` |

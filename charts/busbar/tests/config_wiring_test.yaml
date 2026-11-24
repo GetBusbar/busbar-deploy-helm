@@ -219,3 +219,9 @@ tests:
     asserts:
       - hasDocuments:
           count: 1
+  - it: rejects a governance.dbPath directly in /etc/busbar
+    set:
+      governance.dbPath: /etc/busbar/governance.db
+    asserts:
+      - failedTemplate:
+          errorPattern: 'governance\.dbPath'

@@ -66,3 +66,7 @@ tests:
     asserts:
       - matchRegexRaw:
           pattern: 'curl -k https://127\.0\.0\.1:8080/healthz'
+  - it: reports the chart-applied lock in the default locked mode
+    asserts:
+      - matchRegexRaw:
+          pattern: 'config\.locked: true -> the admin API REFUSES config mutations'
