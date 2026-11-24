@@ -1,3 +1,4 @@
+{{- $dataServiceName := include "busbar.serviceName" (dict "root" . "suffix" "-data") -}}
 busbar {{ .Chart.AppVersion }} has been deployed as release "{{ .Release.Name }}".
 
 WORKLOAD
@@ -34,10 +35,10 @@ WORKLOAD
 
 DATA PLANE (public LLM proxy, port 8080)
 ----------------------------------------
-  Service: {{ include "busbar.serviceName" (dict "root" . "suffix" "-data") }} ({{ .Values.service.data.type }}) on port {{ .Values.service.data.port }}
+  Service: {{ $dataServiceName }} ({{ .Values.service.data.type }}) on port {{ .Values.service.data.port }}
 
   Reach it from inside the cluster:
-    kubectl -n {{ .Release.Namespace }} port-forward svc/{{ include "busbar.serviceName" (dict "root" . "suffix" "-data") }} {{ .Values.service.data.port }}:{{ .Values.service.data.port }}
+    kubectl -n {{ .Release.Namespace }} port-forward svc/{{ $dataServiceName }} {{ .Values.service.data.port }}:{{ .Values.service.data.port }}
     curl {{ if .Values.dataTLS.enabled }}-k https{{ else }}http{{ end }}://127.0.0.1:{{ .Values.service.data.port }}/healthz    # unauthenticated health
     curl {{ if .Values.dataTLS.enabled }}-k https{{ else }}http{{ end }}://127.0.0.1:{{ .Values.service.data.port }}/metrics     # only if config.export configures a Prometheus exporter
     curl {{ if .Values.dataTLS.enabled }}-k https{{ else }}http{{ end }}://127.0.0.1:{{ .Values.service.data.port }}/stats       # runtime stats
@@ -53,20 +54,21 @@ DATA PLANE (public LLM proxy, port 8080)
 ADMIN PLANE (port 8081)
 -----------------------
 {{- if .Values.service.admin.enabled }}
-  The admin plane is EXPOSED via Service {{ include "busbar.serviceName" (dict "root" . "suffix" "-admin") }} (bound 0.0.0.0:8081).
+  {{- $adminServiceName := include "busbar.serviceName" (dict "root" . "suffix" "-admin") }}
+  The admin plane is EXPOSED via Service {{ $adminServiceName }} (bound 0.0.0.0:8081).
   {{- if .Values.adminTLS.enabled }}
   It requires mTLS. Present a client cert chaining to your client CA and an
   admin token (x-admin-token / Bearer) to reach /api/v1/admin/*.
   {{- end }}
 
   Port-forward the admin Service to a local port:
-    kubectl -n {{ .Release.Namespace }} port-forward svc/{{ include "busbar.serviceName" (dict "root" . "suffix" "-admin") }} 8081:{{ .Values.service.admin.port }}
+    kubectl -n {{ .Release.Namespace }} port-forward svc/{{ $adminServiceName }} 8081:{{ .Values.service.admin.port }}
   HTTPS health checks require a client certificate and key even though /healthz
   does not require an admin token. Use your server CA bundle and a hostname in
   the server certificate (for cert-manager, the Service DNS name):
     curl --cacert server-ca.crt --cert client.crt --key client.key \
-      --resolve {{ include "busbar.serviceName" (dict "root" . "suffix" "-admin") }}:8081:127.0.0.1 \
-      https://{{ include "busbar.serviceName" (dict "root" . "suffix" "-admin") }}:8081/healthz
+      --resolve {{ $adminServiceName }}:8081:127.0.0.1 \
+      https://{{ $adminServiceName }}:8081/healthz
 {{- else }}
   The admin plane is NOT exposed. It stays on loopback (127.0.0.1:8081) inside
   the pod.
