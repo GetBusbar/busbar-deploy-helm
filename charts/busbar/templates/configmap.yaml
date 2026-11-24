@@ -57,7 +57,10 @@ flipped back to true.
 {{- $_ := set $add "store" $store -}}
 {{- end -}}
 {{- end -}}
-{{- $cfg := merge (deepCopy $userCfg) $add -}}
+{{- $cfg := $userCfg -}}
+{{- if $add -}}
+{{- $cfg = merge (deepCopy $userCfg) $add -}}
+{{- end -}}
 apiVersion: v1
 kind: ConfigMap
 metadata:
