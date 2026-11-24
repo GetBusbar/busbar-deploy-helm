@@ -1,0 +1,244 @@
+suite: config rollout checksum
+# reloadOnConfigChange rolls pods when config or secret DATA changes. A chart or
+# app version bump with identical data must not roll them (it would reset an
+# in-memory governance store for nothing).
+templates: [deployment.yaml, statefulset.yaml, configmap.yaml, secret.yaml]
+values: [../ci/default-values.yaml]
+tests:
+  # The literal below is the checksum of ci/default-values.yaml's config data;
+  # update it in all three tests if that fixture's config changes.
+  - it: checksum at one chart version
+    template: deployment.yaml
+    chart:
+      version: 0.3.1
+      appVersion: 1.6.0
+    asserts:
+      - equal:
+          path: spec.template.metadata.annotations["checksum/config"]
+          value: ff6b468bf123905757eabd41d9de6c92b529cadcccbe8c2418738b8f4cd5a7be
+  - it: checksums are identical across chart and app versions
+    template: deployment.yaml
+    chart:
+      version: 9.9.9
+      appVersion: 9.9.9
+    asserts:
+      - equal:
+          path: spec.template.metadata.annotations["checksum/config"]
+          value: ff6b468bf123905757eabd41d9de6c92b529cadcccbe8c2418738b8f4cd5a7be
+  - it: checksum changes when the config data changes
+    template: deployment.yaml
+    set:
+      config.pools.models.claude-sonnet.max_concurrent: 21
+    asserts:
+      - matchRegex:
+          path: data["config.yaml"]
+          pattern: '\npools:\n( +[^\n]+\n)*? +models:\n +claude-sonnet:\n +max_concurrent: 21\n'
+        template: configmap.yaml
+      - exists:
+          path: spec.template.metadata.annotations["checksum/config"]
+      - notEqual:
+          path: spec.template.metadata.annotations["checksum/config"]
+          value: ff6b468bf123905757eabd41d9de6c92b529cadcccbe8c2418738b8f4cd5a7be
+  - it: rolls pods when secret data changes
+    template: deployment.yaml
+    set:
+      secrets.data.ANTHROPIC_KEY: rotated-key
+    asserts:
+      - exists:
+          path: spec.template.metadata.annotations["checksum/secret"]
+      - notEqual:
+          path: spec.template.metadata.annotations["checksum/secret"]
+          value: a27076d04e5f1a83f4e48ddcd9035610ec4fa53812bc8cc9728c3b4e372c4fa7
+  - it: secret checksum ignores the chart version labels
+    template: deployment.yaml
+    chart:
+      version: 9.9.9
+      appVersion: 9.9.9
+    asserts:
+      - equal:
+          path: spec.template.metadata.annotations["checksum/secret"]
+          value: a27076d04e5f1a83f4e48ddcd9035610ec4fa53812bc8cc9728c3b4e372c4fa7
+  - it: no secret checksum for an external Secret
+    template: deployment.yaml
+    set:
+      secrets.existingSecret: external
+    asserts:
+      - notExists:
+          path: spec.template.metadata.annotations["checksum/secret"]
+      - exists:
+          path: spec.template.metadata.annotations["checksum/config"]
+  - it: reloadOnConfigChange=false drops both checksums
+    template: deployment.yaml
+    set:
+      reloadOnConfigChange: false
+    asserts:
+      - notExists:
+          path: spec.template.metadata.annotations["checksum/config"]
+      - notExists:
+          path: spec.template.metadata.annotations["checksum/secret"]
+  - it: rejects a custom config checksum annotation
+    template: deployment.yaml
+    set:
+      podAnnotations:
+        checksum/config: custom
+    asserts:
+      - failedTemplate:
+          errorMessage: 'podAnnotations must not set reserved chart-managed key "checksum/config"'
+  - it: rejects a custom secret checksum annotation even with reload disabled
+    template: deployment.yaml
+    set:
+      reloadOnConfigChange: false
+      podAnnotations:
+        checksum/secret: custom
+    asserts:
+      - failedTemplate:
+          errorMessage: 'podAnnotations must not set reserved chart-managed key "checksum/secret"'
+  # Without a strategy Kubernetes rolls pods, running the old and new busbar
+  # versions against the same store mid-upgrade. Recreate is the default.
+  - it: defaults the Deployment strategy to Recreate
+    template: deployment.yaml
+    asserts:
+      - equal:
+          path: spec.strategy
+          value:
+            type: Recreate
+  - it: keeps Recreate with a shared store and several replicas
+    template: deployment.yaml
+    set:
+      replicaCount: 3
+      config.plugins.enabled: true
+      config.store:
+        module: postgres
+    asserts:
+      - equal:
+          path: spec.strategy
+          value:
+            type: Recreate
+  - it: renders Recreate when strategy is null
+    template: deployment.yaml
+    set:
+      strategy: null
+    asserts:
+      - equal:
+          path: spec.strategy
+          value:
+            type: Recreate
+  - it: renders an explicit RollingUpdate strategy verbatim
+    template: deployment.yaml
+    set:
+      strategy:
+        type: RollingUpdate
+        rollingUpdate:
+          maxSurge: 0
+          maxUnavailable: 1
+    asserts:
+      - equal:
+          path: spec.strategy
+          value:
+            type: RollingUpdate
+            rollingUpdate:
+              maxSurge: 0
+              maxUnavailable: 1
+  - it: rejects a rollingUpdate block with Recreate
+    template: deployment.yaml
+    set:
+      strategy:
+        rollingUpdate:
+          maxSurge: 1
+    asserts:
+      - failedTemplate:
+          errorPattern: "/strategy.: .not. failed"
+  - it: rejects a rollingUpdate block when strategy.type is removed
+    template: deployment.yaml
+    set:
+      strategy:
+        type: null
+        rollingUpdate:
+          maxSurge: 1
+    asserts:
+      - failedTemplate:
+          errorPattern: "/strategy.*type.*required.*rollingUpdate"
+  - it: rejects an unknown strategy type
+    template: deployment.yaml
+    set:
+      strategy.type: OnDelete
+    asserts:
+      - failedTemplate:
+          errorPattern: "/strategy/type.: value must be one of"
+  - it: rejects RollingUpdate with nonzero or implicit maxSurge on memory store
+    template: deployment.yaml
+    set:
+      strategy:
+        type: RollingUpdate
+    asserts:
+      - failedTemplate:
+          errorPattern: "cannot run surge pods during rolling updates"
+  - it: rejects simultaneous zero maxSurge and maxUnavailable
+    template: deployment.yaml
+    set:
+      config.plugins.enabled: true
+      config.store:
+        module: postgres
+      strategy:
+        type: RollingUpdate
+        rollingUpdate:
+          maxSurge: 0
+          maxUnavailable: 0
+    asserts:
+      - failedTemplate:
+          errorPattern: "cannot both be 0"
+  - it: adds Stakater Reloader annotation listing all active TLS Secrets on Deployment
+    template: deployment.yaml
+    release:
+      name: rel
+    capabilities:
+      apiVersions:
+        - cert-manager.io/v1
+    set:
+      service.admin.enabled: true
+      adminTLS.enabled: true
+      adminTLS.certManager.enabled: true
+      adminTLS.certManager.issuerRef.name: busbar-ca
+      adminTLS.clientCASecret: admin-ca
+      dataTLS.enabled: true
+      dataTLS.existingSecret: data-cert
+      tlsReloader.stakater.enabled: true
+    asserts:
+      - equal:
+          path: metadata.annotations["secret.reloader.stakater.com/reload"]
+          value: rel-busbar-admin-tls,admin-ca,data-cert
+  - it: adds Stakater Reloader annotation on governance StatefulSet
+    template: statefulset.yaml
+    set:
+      governance.enabled: true
+      governance.acceptEphemeralMemory: true
+      dataTLS.enabled: true
+      dataTLS.existingSecret: data-cert
+      tlsReloader.stakater.enabled: true
+    asserts:
+      - equal:
+          path: metadata.annotations["secret.reloader.stakater.com/reload"]
+          value: data-cert
+  - it: omits Stakater Reloader annotation when no TLS Secrets are active
+    template: deployment.yaml
+    set:
+      tlsReloader.stakater.enabled: true
+    asserts:
+      - notExists:
+          path: metadata.annotations["secret.reloader.stakater.com/reload"]
+  - it: renders busbar.dev/tls-rollout pod annotation when tlsReloader.rolloutTrigger is set
+    template: deployment.yaml
+    set:
+      tlsReloader.rolloutTrigger: "2026-04-01T00:00:00Z"
+    asserts:
+      - equal:
+          path: spec.template.metadata.annotations["busbar.dev/tls-rollout"]
+          value: "2026-04-01T00:00:00Z"
+  - it: rejects reserved busbar.dev/tls-rollout key in podAnnotations
+    template: deployment.yaml
+    set:
+      podAnnotations:
+        busbar.dev/tls-rollout: custom
+    asserts:
+      - failedTemplate:
+          errorMessage: 'podAnnotations must not set reserved chart-managed key "busbar.dev/tls-rollout"'

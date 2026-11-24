@@ -1,0 +1,121 @@
+suite: plain-HTTP and Service wiring
+templates: [deployment.yaml, configmap.yaml, secret.yaml, tests/test-connection.yaml, service-admin.yaml, service-headless.yaml, statefulset.yaml, networkpolicy.yaml]
+values: [../ci/default-values.yaml]
+release:
+  name: test-release
+tests:
+  - it: probes the plain data listener over HTTP, liveness on /livez and readiness on /readyz
+    template: deployment.yaml
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].livenessProbe.httpGet
+          value: {path: /livez, port: data}
+      - notExists:
+          path: spec.template.spec.containers[0].livenessProbe.tcpSocket
+      - notExists:
+          path: spec.template.spec.containers[0].livenessProbe.httpGet.scheme
+      - notExists:
+          path: spec.template.spec.containers[0].readinessProbe.httpGet.scheme
+      - equal:
+          path: spec.template.spec.containers[0].readinessProbe.httpGet
+          value: {path: /readyz, port: data}
+  - it: health test uses plain http without --insecure
+    template: tests/test-connection.yaml
+    asserts:
+      - contains:
+          path: spec.containers[0].args
+          content: http://test-release-busbar-data:8080/healthz
+      - notContains:
+          path: spec.containers[0].args
+          content: --insecure
+  - it: admin Service targets the named admin container port
+    template: service-admin.yaml
+    set:
+      service.admin.enabled: true
+      service.admin.port: 9443
+      adminTLS.enabled: true
+      adminTLS.existingSecret: admin-cert
+      adminTLS.clientCASecret: admin-ca
+    asserts:
+      - equal:
+          path: metadata.name
+          value: test-release-busbar-admin
+      - equal:
+          path: spec.type
+          value: ClusterIP
+      - equal:
+          path: spec.ports[0]
+          value: {name: admin, port: 9443, targetPort: admin, protocol: TCP}
+      - equal:
+          path: spec.selector
+          value:
+            app.kubernetes.io/name: busbar
+            app.kubernetes.io/instance: test-release
+  - it: StatefulSet serviceName is the headless Service it renders
+    template: service-headless.yaml
+    set:
+      governance.enabled: true
+      governance.acceptEphemeralMemory: true
+    asserts:
+      - equal:
+          path: metadata.name
+          value: test-release-busbar-headless
+      - equal:
+          path: spec.clusterIP
+          value: None
+  - it: the governance StatefulSet names that headless Service
+    template: statefulset.yaml
+    set:
+      governance.enabled: true
+      governance.acceptEphemeralMemory: true
+    asserts:
+      - equal:
+          path: spec.serviceName
+          value: test-release-busbar-headless
+  - it: NetworkPolicy selects only this release's busbar pods
+    template: networkpolicy.yaml
+    set:
+      networkPolicy.enabled: true
+      networkPolicy.admin.allowedNamespaces: [platform-ops]
+    asserts:
+      - equal:
+          path: spec.podSelector.matchLabels
+          value:
+            app.kubernetes.io/name: busbar
+            app.kubernetes.io/instance: test-release
+      - equal:
+          path: spec.ingress[1]
+          value: {ports: [{protocol: TCP, port: 8080}]}
+  - it: exposes the named admin container port the admin Service targets
+    template: deployment.yaml
+    set:
+      service.admin.enabled: true
+      adminTLS.enabled: true
+      adminTLS.existingSecret: admin-cert
+      adminTLS.clientCASecret: admin-ca
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].ports
+          content:
+            name: admin
+            containerPort: 8081
+            protocol: TCP
+  - it: leaves replicas to the HPA when autoscaling is enabled
+    template: deployment.yaml
+    set:
+      autoscaling.enabled: true
+      config.plugins.enabled: true
+      config.store.module: postgres
+    asserts:
+      - notExists:
+          path: spec.replicas
+  - it: sets replicas from replicaCount without autoscaling
+    template: deployment.yaml
+    set:
+      replicaCount: 3
+      config.plugins.enabled: true
+      config.store.module: postgres
+    asserts:
+      - equal:
+          path: spec.replicas
+          value: 3

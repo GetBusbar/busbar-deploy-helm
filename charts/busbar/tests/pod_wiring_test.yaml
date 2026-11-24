@@ -1,0 +1,245 @@
+suite: pod config and resource names
+templates: [deployment.yaml, service-data.yaml, service-headless.yaml, configmap.yaml, secret.yaml, statefulset.yaml]
+values: [../ci/default-values.yaml]
+tests:
+  - it: mounts an explicitly requested existing provider catalog
+    template: deployment.yaml
+    set:
+      existingConfigMap: external
+      existingConfigMapHasProviders: true
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].volumeMounts
+          content:
+            name: config
+            mountPath: /etc/busbar/providers.yaml
+            subPath: providers.yaml
+            readOnly: true
+  - it: preserves image catalog when external map contains config only
+    template: deployment.yaml
+    set:
+      existingConfigMap: external
+    asserts:
+      - notContains:
+          path: spec.template.spec.containers[0].volumeMounts
+          content:
+            mountPath: /etc/busbar/providers.yaml
+          any: true
+  - it: trims a trailing dot from a truncated fullname override
+    template: deployment.yaml
+    set:
+      fullnameOverride: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.b
+    asserts:
+      - equal:
+          path: metadata.name
+          value: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+  - it: trims punctuation from the truncated workload name label and selector
+    template: deployment.yaml
+    set:
+      nameOverride: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.b
+      fullnameOverride: busbar
+    asserts:
+      - equal:
+          path: metadata.labels["app.kubernetes.io/name"]
+          value: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+      - equal:
+          path: spec.template.metadata.labels["app.kubernetes.io/name"]
+          value: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+      - equal:
+          path: spec.selector.matchLabels["app.kubernetes.io/name"]
+          value: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+  - it: reserves suffix space and hashes shortened Service names
+    template: service-data.yaml
+    set:
+      fullnameOverride: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+    asserts:
+      - matchRegex:
+          path: metadata.name
+          pattern: '^a{47}-[a-f0-9]{10}-data$'
+  - it: hashes the shortened StatefulSet and headless Service names
+    template: statefulset.yaml
+    set:
+      fullnameOverride: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+      governance.enabled: true
+      governance.acceptEphemeralMemory: true
+    asserts:
+      - matchRegex:
+          path: metadata.name
+          pattern: '^a{41}-[a-f0-9]{10}$'
+      - matchRegex:
+          path: spec.serviceName
+          pattern: '^a{43}-[a-f0-9]{10}-headless$'
+  - it: preserves legacy external-catalog selection through providersCatalog
+    template: deployment.yaml
+    set:
+      existingConfigMap: external
+      existingConfigMapHasProviders: false
+      providersCatalog.example.endpoint: https://example.invalid
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].volumeMounts
+          content:
+            name: config
+            mountPath: /etc/busbar/providers.yaml
+            subPath: providers.yaml
+            readOnly: true
+  - it: mounts a chart-rendered provider catalog beside config.yaml without the retired BUSBAR_PROVIDERS env var
+    template: deployment.yaml
+    set:
+      providersCatalog:
+        anthropic:
+          protocol: anthropic
+          base_url: https://api.anthropic.com
+    asserts:
+      - notContains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: BUSBAR_PROVIDERS
+          any: true
+      - contains:
+          path: spec.template.spec.containers[0].volumeMounts
+          content:
+            name: config
+            mountPath: /etc/busbar/providers.yaml
+            subPath: providers.yaml
+            readOnly: true
+  - it: renders the providers.yaml key the pod mounts
+    template: configmap.yaml
+    set:
+      providersCatalog:
+        anthropic:
+          protocol: anthropic
+          base_url: https://api.anthropic.com
+    asserts:
+      - matchRegex:
+          path: data["providers.yaml"]
+          pattern: 'protocol: anthropic'
+      - matchRegex:
+          path: data["providers.yaml"]
+          pattern: 'base_url: https://api.anthropic.com'
+  - it: rejects a providersCatalog entry that omits required protocol
+    template: deployment.yaml
+    set:
+      providersCatalog:
+        anthropic:
+          base_url: https://api.anthropic.com
+    asserts:
+      - failedTemplate:
+          errorPattern: 'providersCatalog\.anthropic.*protocol'
+  - it: sets no BUSBAR_PROVIDERS when the image catalog is used
+    template: deployment.yaml
+    asserts:
+      - notContains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: BUSBAR_PROVIDERS
+          any: true
+  - it: wires extraVolumes and extraVolumeMounts on the Deployment for signed plugins
+    template: deployment.yaml
+    set:
+      extraVolumes:
+        - name: plugins
+          emptyDir: {}
+      extraVolumeMounts:
+        - name: plugins
+          mountPath: /etc/busbar/plugins
+    asserts:
+      - contains:
+          path: spec.template.spec.volumes
+          content:
+            name: plugins
+            emptyDir: {}
+      - contains:
+          path: spec.template.spec.containers[0].volumeMounts
+          content:
+            name: plugins
+            mountPath: /etc/busbar/plugins
+  - it: wires extraVolumes and extraVolumeMounts on the governance StatefulSet
+    template: statefulset.yaml
+    set:
+      governance.enabled: true
+      governance.acceptEphemeralMemory: true
+      extraVolumes:
+        - name: plugins
+          persistentVolumeClaim:
+            claimName: busbar-plugins
+      extraVolumeMounts:
+        - name: plugins
+          mountPath: /etc/busbar/plugins
+          readOnly: true
+    asserts:
+      - contains:
+          path: spec.template.spec.volumes
+          content:
+            name: plugins
+            persistentVolumeClaim:
+              claimName: busbar-plugins
+      - contains:
+          path: spec.template.spec.containers[0].volumeMounts
+          content:
+            name: plugins
+            mountPath: /etc/busbar/plugins
+            readOnly: true
+  - it: rejects an extraVolumeMounts entry missing mountPath via values.schema.json
+    template: deployment.yaml
+    set:
+      extraVolumeMounts:
+        - name: plugins
+    asserts:
+      - failedTemplate:
+          errorPattern: mountPath
+  - it: mounts existingSecret as read-only files without envFrom when secrets.mountMode is file
+    template: deployment.yaml
+    set:
+      secrets.existingSecret: external-creds
+      secrets.mountMode: file
+      secrets.mountPath: /etc/busbar/secrets
+      secrets.items:
+        - key: ANTHROPIC_KEY
+          path: anthropic.key
+    asserts:
+      - notExists:
+          path: spec.template.spec.containers[0].envFrom
+      - contains:
+          path: spec.template.spec.containers[0].volumeMounts
+          content:
+            name: secrets
+            mountPath: /etc/busbar/secrets
+            readOnly: true
+      - contains:
+          path: spec.template.spec.volumes
+          content:
+            name: secrets
+            secret:
+              defaultMode: 256
+              secretName: external-creds
+              items:
+                - key: ANTHROPIC_KEY
+                  path: anthropic.key
+  - it: mounts Secret as both files and envFrom when secrets.mountMode is both
+    template: deployment.yaml
+    set:
+      secrets.existingSecret: external-creds
+      secrets.mountMode: both
+      secrets.mountPath: /var/run/busbar-secrets
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].envFrom
+          value:
+            - secretRef:
+                name: external-creds
+      - contains:
+          path: spec.template.spec.containers[0].volumeMounts
+          content:
+            name: secrets
+            mountPath: /var/run/busbar-secrets
+            readOnly: true
+  - it: rejects secrets.mountPath colliding with chart-reserved paths
+    template: deployment.yaml
+    set:
+      secrets.existingSecret: external-creds
+      secrets.mountMode: file
+      secrets.mountPath: /etc/busbar/tls/custom
+    asserts:
+      - failedTemplate:
+          errorPattern: secrets\.mountPath must be an absolute path outside the chart's reserved mounts

@@ -1,0 +1,337 @@
+suite: config wiring guards
+templates: [configmap.yaml]
+values: [../ci/governance-values.yaml]
+tests:
+  - it: adds admin tokens alongside unrelated identity providers
+    set:
+      config.identity-providers:
+        client-keys:
+          module: keys
+    asserts:
+      - matchRegex:
+          path: data["config.yaml"]
+          pattern: 'admin-tokens:\s+module: admin-tokens'
+      - matchRegex:
+          path: data["config.yaml"]
+          pattern: 'client-keys:\s+module: keys'
+  - it: rejects governance tokens that will not be injected
+    set:
+      secrets.create: false
+    asserts:
+      - failedTemplate:
+          errorPattern: secrets.create
+  - it: rejects an empty governance token
+    set:
+      secrets.data.ADMIN_TOKEN_SHA256: ""
+    asserts:
+      - failedTemplate:
+          errorPattern: non-empty
+  - it: rejects duplicate chart-managed listeners
+    set:
+      config.listen: "127.0.0.1:9999"
+    asserts:
+      - failedTemplate:
+          errorPattern: config\.listen is chart-managed
+  - it: rejects duplicate chart-managed admin listener
+    set:
+      config.admin_listen: "0.0.0.0:8081"
+    asserts:
+      - failedTemplate:
+          errorPattern: config\.admin_listen is chart-managed
+  - it: rejects duplicate chart-managed admin_tls when adminTLS is enabled
+    set:
+      adminTLS.enabled: true
+      adminTLS.existingSecret: admin-tls
+      adminTLS.clientCASecret: admin-ca
+      config.admin_tls:
+        cert: /tmp/a.crt
+    asserts:
+      - failedTemplate:
+          errorPattern: config\.admin_tls is chart-managed
+  - it: rejects data TLS without a Secret
+    set:
+      dataTLS.enabled: true
+    asserts:
+      - failedTemplate:
+          errorPattern: dataTLS.existingSecret
+  - it: preserves an explicit admin chain without requiring a generated token
+    set:
+      secrets.create: false
+      config.auth.admin_auth: [custom]
+      config.identity-providers.custom:
+        module: admin-tokens
+        settings: {sha256: "${CUSTOM_SHA256}"}
+    asserts:
+      - matchRegex:
+          path: data["config.yaml"]
+          pattern: 'admin_auth:\s+- custom'
+      - notMatchRegex:
+          path: data["config.yaml"]
+          pattern: 'ADMIN_TOKEN_SHA256'
+  - it: preserves an explicit admin-tokens provider
+    set:
+      secrets.create: false
+      config.identity-providers.admin-tokens:
+        module: admin-tokens
+        settings: {sha256: "${CUSTOM_SHA256}"}
+    asserts:
+      - matchRegex:
+          path: data["config.yaml"]
+          pattern: 'CUSTOM_SHA256'
+  - it: ignores an unused governance store default when config supplies the store
+    set:
+      governance.store.module: sqlite
+      config.store.module: memory
+    asserts:
+      - matchRegex:
+          path: data["config.yaml"]
+          pattern: 'store:\s+module: memory'
+  - it: rejects duplicate chart-managed TLS config
+    set:
+      dataTLS.enabled: true
+      dataTLS.existingSecret: data-cert
+      config.tls.cert: {env: CERT}
+    asserts:
+      - failedTemplate:
+          errorPattern: chart-managed
+  - it: refuses the retired config.overlay selector
+    set:
+      config.config.overlay.file: /tmp/custom-overlay.json
+    asserts:
+      - failedTemplate:
+          errorPattern: not part of the busbar 1.6 config grammar
+  - it: preserves an explicit false locked setting
+    set:
+      config.config.locked: false
+    asserts:
+      - matchRegex:
+          path: data["config.yaml"]
+          pattern: 'locked: false'
+  - it: names the missing governance token key
+    set:
+      governance.adminTokenEnv: OTHER_SHA256
+    asserts:
+      - failedTemplate:
+          errorPattern: 'secrets.data has no "OTHER_SHA256" key'
+  - it: explains a null config instead of a type error
+    set:
+      config: null
+    asserts:
+      - failedTemplate:
+          errorPattern: '`config` is REQUIRED'
+  - it: rejects data-listener TLS in config when dataTLS is off (probes would use HTTP)
+    set:
+      config.tls.cert: {env: CERT}
+    asserts:
+      - failedTemplate:
+          errorPattern: config.tls is chart-managed
+  - it: wires the admin-tokens provider into auth.admin_auth for governance
+    asserts:
+      - matchRegex:
+          path: data["config.yaml"]
+          pattern: 'admin_auth:\s+- admin-tokens'
+      - matchRegex:
+          path: data["config.yaml"]
+          pattern: 'settings:\s+sha256: "?\$\{ADMIN_TOKEN_SHA256\}"?'
+      - matchRegex:
+          path: data["config.yaml"]
+          pattern: 'store:\s+module: memory'
+  - it: overlay mode is rejected (schema enum, or the template pointer to mode none)
+    set:
+      configMutability.mode: overlay
+    asserts:
+      - failedTemplate:
+          errorPattern: none
+  - it: none mode with locked false renders a mutable config and no overlay
+    set:
+      configMutability.mode: none
+      config.config.locked: false
+    asserts:
+      - matchRegex:
+          path: data["config.yaml"]
+          pattern: 'locked: false'
+      - notMatchRegex:
+          path: data["config.yaml"]
+          pattern: 'overlay'
+  - it: none mode writes no config.locked
+    set:
+      configMutability.mode: none
+    asserts:
+      - notMatchRegex:
+          path: data["config.yaml"]
+          pattern: 'locked:'
+  - it: locked mode (the default) renders config.locked true
+    asserts:
+      - matchRegex:
+          path: data["config.yaml"]
+          pattern: 'config:\s+locked: true'
+  - it: rejects a non-memory governance store without the plugin subsystem
+    set:
+      governance.store.module: sqlite
+    asserts:
+      - failedTemplate:
+          errorPattern: 'config\.plugins\.enabled is not true'
+  - it: wires a plugin store's db_path from governance.dbPath
+    set:
+      governance.store.module: sqlite
+      config.plugins.enabled: true
+    asserts:
+      - matchRegex:
+          path: data["config.yaml"]
+          pattern: 'store:\s+module: sqlite\s+settings:\s+db_path: /var/lib/busbar/governance.db'
+  - it: keeps the user's auth chain beside the injected admin_auth
+    set:
+      config.auth.chain: [client-keys]
+    asserts:
+      - matchRegex:
+          path: data["config.yaml"]
+          pattern: 'auth:\s+admin_auth:\s+- admin-tokens\s+chain:\s+- client-keys'
+  - it: rejects a non-map config.config with a schema type error
+    set:
+      config.config: locked
+    asserts:
+      - failedTemplate:
+          errorPattern: object
+  - it: rejects a non-map config.auth with a schema type error
+    set:
+      config.auth: [admin-tokens]
+    asserts:
+      - failedTemplate:
+          errorPattern: object
+  - it: rejects a relative governance.dbPath
+    set:
+      governance.dbPath: governance.db
+    asserts:
+      - failedTemplate:
+          errorPattern: 'governance\.dbPath'
+  - it: rejects a governance.dbPath whose directory the pod already mounts
+    set:
+      governance.dbPath: /tmp/governance.db
+    asserts:
+      - failedTemplate:
+          errorPattern: 'governance\.dbPath'
+  - it: rejects a governance.dbPath at the filesystem root
+    set:
+      governance.dbPath: /governance.db
+    asserts:
+      - failedTemplate:
+          errorPattern: 'governance\.dbPath'
+  - it: rejects a governance.dbPath under /etc/busbar
+    set:
+      governance.dbPath: /etc/busbar/state/governance.db
+    asserts:
+      - failedTemplate:
+          errorPattern: 'governance\.dbPath'
+  - it: rejects a governance.dbPath that would mount over /etc
+    set:
+      governance.dbPath: /etc/governance.db
+    asserts:
+      - failedTemplate:
+          errorPattern: 'governance\.dbPath'
+  - it: still accepts a null config.auth
+    set:
+      governance.enabled: false
+      config.auth: null
+    asserts:
+      - hasDocuments:
+          count: 1
+  - it: rejects a governance.dbPath directly in /etc/busbar
+    set:
+      governance.dbPath: /etc/busbar/governance.db
+    asserts:
+      - failedTemplate:
+          errorPattern: 'governance\.dbPath'
+  - it: stamps config_version 1 as the first key of config.yaml (1.6 refuses an unstamped read-only config)
+    asserts:
+      - matchRegex:
+          path: data["config.yaml"]
+          pattern: '^config_version: 1\n'
+  - it: stamps config_version on the non-governance render too
+    values: [../ci/default-values.yaml]
+    asserts:
+      - matchRegex:
+          path: data["config.yaml"]
+          pattern: '^config_version: 1\n'
+  - it: treats config_version as chart-managed
+    set:
+      config.config_version: 0
+    asserts:
+      - failedTemplate:
+          errorPattern: config\.config_version is chart-managed; the chart stamps it
+  - it: governance renders the 1.6 admin-tokens form and never the refused token key
+    asserts:
+      - matchRegex:
+          path: data["config.yaml"]
+          pattern: 'admin-tokens:\s+module: admin-tokens\s+settings:\s+sha256: "?\$\{ADMIN_TOKEN_SHA256\}"?'
+      - notMatchRegex:
+          path: data["config.yaml"]
+          pattern: '\n\s+token:'
+  - it: accepts the plaintext data listener explicitly (0.0.0.0 without TLS is refused, BUSBAR-3172)
+    asserts:
+      - matchRegex:
+          path: data["config.yaml"]
+          pattern: 'listen_insecure_transport: \{ accept: \[plaintext\], reason: "[^"\n]+" \}'
+  - it: writes no plaintext acceptance when the data listener has TLS
+    set:
+      dataTLS.enabled: true
+      dataTLS.existingSecret: data-cert
+    asserts:
+      - notMatchRegex:
+          path: data["config.yaml"]
+          pattern: 'listen_insecure_transport'
+  - it: defaults store.module to memory on the non-governance path (1.6 requires store at boot)
+    values: [../ci/default-values.yaml]
+    asserts:
+      - matchRegex:
+          path: data["config.yaml"]
+          pattern: '^config_version: 1\n'
+      - matchRegex:
+          path: data["config.yaml"]
+          pattern: 'store:\s+module: memory'
+  - it: preserves an explicit config.store on the non-governance path
+    values: [../ci/default-values.yaml]
+    set:
+      config.plugins.enabled: true
+      config.store.module: postgres
+    asserts:
+      - matchRegex:
+          path: data["config.yaml"]
+          pattern: 'store:\s+module: postgres'
+      - notMatchRegex:
+          path: data["config.yaml"]
+          pattern: 'module: memory'
+  - it: rejects nonempty inline config missing a providers mapping
+    values: [../ci/default-values.yaml]
+    set:
+      config.providers: null
+    asserts:
+      - failedTemplate:
+          errorPattern: inline `config` must include a `providers` mapping
+  - it: rejects governance with default memory store unless governance.acceptEphemeralMemory is true
+    set:
+      governance.acceptEphemeralMemory: false
+    asserts:
+      - failedTemplate:
+          errorPattern: '(?s)governance\.enabled=true with store\.module="memory".*governance\.acceptEphemeralMemory=true'
+  - it: rejects governance with explicit config.store.module=memory unless governance.acceptEphemeralMemory is true
+    set:
+      governance.acceptEphemeralMemory: false
+      config.store.module: memory
+    asserts:
+      - failedTemplate:
+          errorPattern: '(?s)governance\.enabled=true with store\.module="memory".*governance\.acceptEphemeralMemory=true'
+  - it: allows governance with a durable store plugin without acceptEphemeralMemory
+    set:
+      governance.acceptEphemeralMemory: false
+      governance.store.module: sqlite
+      config.plugins.enabled: true
+    asserts:
+      - matchRegex:
+          path: data["config.yaml"]
+          pattern: 'store:\s+module: sqlite'
+  - it: rejects auto-wired governance admin-tokens when secrets.mountMode is file
+    set:
+      secrets.mountMode: file
+    asserts:
+      - failedTemplate:
+          errorPattern: incompatible with secrets\.mountMode=file
