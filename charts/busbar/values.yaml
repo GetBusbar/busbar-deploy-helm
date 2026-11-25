@@ -278,6 +278,13 @@ dataTLS:
   # -- Existing Secret holding the data TLS cert (tls.crt/tls.key). Mounted at
   # /etc/busbar/tls/data.
   existingSecret: ""
+  # -- Accept, in writing, that the data listener serves plaintext (renders listen_insecure_transport).
+  # busbar 1.6 refuses a non-loopback listener without TLS (BUSBAR-3172) unless the operator says so;
+  # the chart never says it for you. With neither this nor dataTLS.enabled (nor your own
+  # config.listen_insecure_transport) the render fails. Set it only when TLS ends in front of the pod.
+  acceptPlaintext: false
+  # -- Reason recorded in the acceptance when acceptPlaintext is true.
+  plaintextReason: "chart: TLS terminated by the Service, Ingress or mesh in front of the pod"
 
 ingress:
   # -- Create an Ingress for the data plane.

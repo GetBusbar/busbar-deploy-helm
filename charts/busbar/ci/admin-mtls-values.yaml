@@ -8,6 +8,9 @@
 # values file). Drop this pin once getbusbar/busbar:1.6.0 is published.
 image:
   tag: staging-c9f3d73efd25
+# Data listener: no dataTLS in CI, so the plaintext acceptance is stated explicitly (BUSBAR-3172).
+dataTLS:
+  acceptPlaintext: true
 config:
   identity-providers:
     admin-tokens:

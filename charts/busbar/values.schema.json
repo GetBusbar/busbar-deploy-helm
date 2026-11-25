@@ -143,7 +143,9 @@
       "additionalProperties": false,
       "properties": {
         "enabled": { "type": "boolean" },
-        "existingSecret": { "type": "string" }
+        "existingSecret": { "type": "string" },
+        "acceptPlaintext": { "type": "boolean" },
+        "plaintextReason": { "type": "string", "maxLength": 200 }
       }
     },
     "ingress": {
