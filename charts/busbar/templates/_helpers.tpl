@@ -106,7 +106,7 @@ clear message so the user never ships an un-bootable deployment.
 {{/*
 Governance boot-guard: busbar gates the admin plane on an admin token, which the
 chart wires as identity-providers.admin-tokens -> auth.admin_auth, sourcing the
-token from ${<adminTokenEnv>}. That env var must therefore be supplied. When the
+token SHA-256 (settings.sha256) from ${<adminTokenEnv>}. That env var must therefore be supplied. When the
 chart renders the Secret (secrets.create) we can check it here and fail fast;
 with an existingSecret we can't introspect, so we trust the operator.
 
@@ -125,7 +125,7 @@ wiring plugins yourself is an exit-1 config.
 {{- fail "governance admin token requires secrets.create=true or secrets.existingSecret" -}}
 {{- end -}}
 {{- if not (hasKey (default dict .Values.secrets.data) .Values.governance.adminTokenEnv) -}}
-{{ fail (printf "\n\ngovernance.enabled=true requires an admin token, but secrets.data has no %q key. busbar refuses to gate its admin plane without one.\n\nFix: add the token to the Secret, e.g.\n  --set secrets.data.%s=<a-long-random-token>\nor set governance.adminTokenEnv to a key you already provide (or use an existingSecret that contains it).\n" .Values.governance.adminTokenEnv .Values.governance.adminTokenEnv) }}
+{{ fail (printf "\n\ngovernance.enabled=true requires the admin token SHA-256, but secrets.data has no %q key. busbar refuses to gate its admin plane without one.\n\nFix: add the token to the Secret, e.g.\n  --set secrets.data.%s=<sha256-hex-of-a-long-random-token>\nor set governance.adminTokenEnv to a key you already provide (or use an existingSecret that contains it).\n" .Values.governance.adminTokenEnv .Values.governance.adminTokenEnv) }}
 {{- end -}}
 {{- if not (index (default dict .Values.secrets.data) .Values.governance.adminTokenEnv) -}}
 {{- fail "governance admin token must be non-empty in secrets.data (or use secrets.existingSecret)" -}}
@@ -169,7 +169,7 @@ config the user actually needs instead of shipping a CrashLoopBackOff.
 {{- /* `tls` is always chart-managed: the probes and the helm test pick HTTP or HTTPS
        from dataTLS.enabled, so a data-listener TLS block set only in config would
        leave them speaking HTTP to an HTTPS listener and crash-loop the pod. */ -}}
-{{- $managed := list "listen" "admin_listen" "tls" -}}
+{{- $managed := list "config_version" "listen" "admin_listen" "tls" -}}
 {{- if .Values.adminTLS.enabled -}}{{- $managed = append $managed "admin_tls" -}}{{- end -}}
 {{- range $key := $managed -}}
 {{- if hasKey $userCfg $key -}}
@@ -177,7 +177,7 @@ config the user actually needs instead of shipping a CrashLoopBackOff.
 {{- end -}}
 {{- end -}}
 {{- if not .Values.config -}}
-{{ fail "\n\n`config` is REQUIRED and is empty.\n\nbusbar is a gateway in front of upstream LLM providers: with no `providers` map it exits 1 at boot with\n  [error] config.yaml: invalid YAML: missing field `providers`\nso there is no bootable zero-config default and the chart refuses to render one.\n\nSupply a busbar 1.6 config, e.g. in a values file:\n\n  secrets:\n    data:\n      ANTHROPIC_KEY: sk-ant-...\n      BUSBAR_ADMIN_TOKEN: a-long-random-admin-token\n  config:\n    identity-providers:\n      admin-tokens:\n        module: admin-tokens\n        token: { env: BUSBAR_ADMIN_TOKEN }\n    auth:\n      chain: []\n      admin_auth: [admin-tokens]\n    providers:\n      anthropic:\n        api_key: { env: ANTHROPIC_KEY }\n    models:\n      claude:\n        provider: anthropic\n    pools:\n      default:\n        members:\n          - model: claude\n\nNote `auth.chain: []` is an OPEN RELAY and is for a first boot only; set a real\nauth chain before you expose the data plane.\n\nOr point the chart at a config you already manage with `existingConfigMap`.\n" }}
+{{ fail "\n\n`config` is REQUIRED and is empty.\n\nbusbar is a gateway in front of upstream LLM providers: with no `providers` map it exits 1 at boot with\n  [error] config.yaml: invalid YAML: missing field `providers`\nso there is no bootable zero-config default and the chart refuses to render one.\n\nSupply a busbar 1.6 config, e.g. in a values file:\n\n  secrets:\n    data:\n      ANTHROPIC_KEY: sk-ant-...\n      ADMIN_TOKEN_SHA256: "<sha256 hex of your admin token>"   # e.g. printf %s "$TOKEN" | sha256sum\n  config:\n    identity-providers:\n      admin-tokens:\n        module: admin-tokens\n        settings: { sha256: "${ADMIN_TOKEN_SHA256}" }\n    auth:\n      chain: []\n      admin_auth: [admin-tokens]\n    providers:\n      anthropic:\n        api_key: { env: ANTHROPIC_KEY }\n    models:\n      claude:\n        provider: anthropic\n    pools:\n      default:\n        members:\n          - model: claude\n\nNote `auth.chain: []` is an OPEN RELAY and is for a first boot only; set a real\nauth chain before you expose the data plane.\n\nOr point the chart at a config you already manage with `existingConfigMap`.\n" }}
 {{- end -}}
 {{- end -}}
 {{- end }}

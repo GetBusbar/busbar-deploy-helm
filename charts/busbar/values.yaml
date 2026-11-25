@@ -104,7 +104,7 @@ affinity: {}
 #     identity-providers:
 #       admin-tokens:
 #         module: admin-tokens
-#         token: { env: BUSBAR_ADMIN_TOKEN }
+#         settings: { sha256: "${ADMIN_TOKEN_SHA256}" }
 #     auth:
 #       chain: []                 # [] is an OPEN RELAY; set a real chain in prod
 #       admin_auth: [admin-tokens]
@@ -170,12 +170,12 @@ secrets:
   existingSecret: ""
   # -- Key/value secret data injected as environment variables. Config refers to
   # them by SECRET REFERENCE (`api_key: { env: ANTHROPIC_KEY }`,
-  # `token: { env: BUSBAR_ADMIN_TOKEN }`). Provider API keys and the admin
+  # `settings: { sha256: "${ADMIN_TOKEN_SHA256}" }`). Provider API keys and the admin
   # token belong here.
   # e.g.
   #   data:
   #     ANTHROPIC_KEY: sk-ant-...
-  #     BUSBAR_ADMIN_TOKEN: a-long-random-admin-token
+  #     ADMIN_TOKEN_SHA256: "<sha256 hex of your admin token>"   # e.g. printf %s "$TOKEN" | sha256sum
   data: {}
 
 # busbar 1.6.0 has no top-level `governance:` config block: the binary refuses
@@ -191,11 +191,13 @@ governance:
   # single-writer store is NOT supported.
   enabled: false
   # -- Name of the environment variable (injected from the Secret) that holds the
-  # admin token. busbar REQUIRES an admin token to gate the admin plane. Put the
-  # token in `secrets.data` (or an existingSecret) under this key; the chart
+  # SHA-256 (64 lower-case hex) of the admin token: busbar 1.6 refuses the 1.5
+  # `token:` form and takes the operator credential as the `admin-tokens`
+  # provider's `settings.sha256`. busbar REQUIRES it to gate the admin plane. Put the
+  # digest in `secrets.data` (or an existingSecret) under this key; the chart
   # renders `identity-providers.admin-tokens` + `auth.admin_auth: [admin-tokens]`
   # for you.
-  adminTokenEnv: BUSBAR_ADMIN_TOKEN
+  adminTokenEnv: ADMIN_TOKEN_SHA256
   store:
     # -- Which `store:` module busbar uses for keys, group usage and ledgers.
     #

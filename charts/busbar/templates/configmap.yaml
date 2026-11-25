@@ -34,7 +34,7 @@ flipped back to true.
 {{- $userAuth := get $userCfg "auth" | default dict -}}
 {{- if not (hasKey $userAuth "admin_auth") -}}
 {{- if not (hasKey (index $userCfg "identity-providers" | default dict) "admin-tokens") -}}
-{{- $_ := set $add "identity-providers" (dict "admin-tokens" (dict "module" "admin-tokens" "token" (dict "env" .Values.governance.adminTokenEnv))) -}}
+{{- $_ := set $add "identity-providers" (dict "admin-tokens" (dict "module" "admin-tokens" "settings" (dict "sha256" (printf "${%s}" .Values.governance.adminTokenEnv)))) -}}
 {{- end -}}
 {{- $_ := set $add "auth" (dict "admin_auth" (list "admin-tokens")) -}}
 {{- end -}}
@@ -59,6 +59,10 @@ metadata:
     {{- include "busbar.labels" . | nindent 4 }}
 data:
   config.yaml: |
+    {{- /* busbar 1.6 stamps config.yaml with config_version as its first key; an unstamped
+           file is read as 1.5 and the one-time upgrade must rewrite it, which a read-only
+           ConfigMap mount refuses. 1 is the format 1.6.0 reads and writes. */}}
+    config_version: 1
     {{- /* Chart-managed listeners: never taken from .Values.config */}}
     listen: "0.0.0.0:8080"
     admin_listen: "{{ include "busbar.adminListen" . }}"
