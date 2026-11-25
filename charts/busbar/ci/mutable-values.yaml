@@ -29,11 +29,11 @@ config:
     anthropic:
       api_key:
         env: ANTHROPIC_KEY
-  models:
-    claude-sonnet:
-      provider: anthropic
-      max_concurrent: 20
   pools:
+    models:
+      claude-sonnet:
+        provider: anthropic
+        max_concurrent: 20
     default:
       members:
         - model: claude-sonnet

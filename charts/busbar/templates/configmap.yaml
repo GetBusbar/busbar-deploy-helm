@@ -65,6 +65,11 @@ data:
     config_version: 1
     {{- /* Chart-managed listeners: never taken from .Values.config */}}
     listen: "0.0.0.0:8080"
+    {{- /* 1.6 refuses a non-loopback listener without TLS (BUSBAR-3172) unless the plaintext is accepted
+           in writing; a user-set acceptance wins. With dataTLS the listener has TLS and takes none. */}}
+    {{- if and (not .Values.dataTLS.enabled) (not (hasKey $cfg "listen_insecure_transport")) }}
+    listen_insecure_transport: { accept: [plaintext], reason: "chart default: pod network, TLS terminated by the Service, Ingress or mesh in front (enable dataTLS to serve TLS)" }
+    {{- end }}
     admin_listen: "{{ include "busbar.adminListen" . }}"
     {{- /* busbar 1.5.x removed the plaintext *_file path fields; cert/key/client_ca
            are secret references, and `file:` is the file-backed variant. */}}
