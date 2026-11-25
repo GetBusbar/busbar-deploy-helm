@@ -1,0 +1,41 @@
+suite: plaintext data listener acceptance is the operator's choice (BUSBAR-3172)
+templates: [configmap.yaml]
+values: [../ci/default-values.yaml]
+tests:
+  - it: dataTLS on renders no plaintext acceptance
+    set:
+      dataTLS.enabled: true
+      dataTLS.existingSecret: data-cert
+      dataTLS.acceptPlaintext: false
+    asserts:
+      - notMatchRegex:
+          path: data["config.yaml"]
+          pattern: 'listen_insecure_transport'
+  - it: acceptPlaintext=true renders the acceptance with the given reason
+    set:
+      dataTLS.acceptPlaintext: true
+      dataTLS.plaintextReason: TLS ends at the mesh sidecar
+    asserts:
+      - matchRegex:
+          path: data["config.yaml"]
+          pattern: 'listen_insecure_transport: \{ accept: \[plaintext\], reason: "TLS ends at the mesh sidecar" \}'
+  - it: neither dataTLS nor acceptPlaintext fails the render naming both ways
+    set:
+      dataTLS.enabled: false
+      dataTLS.acceptPlaintext: false
+    asserts:
+      - failedTemplate:
+          errorPattern: 'dataTLS\.enabled=true,dataTLS\.existingSecret=<secret>.*dataTLS\.acceptPlaintext=true'
+  - it: a user-supplied acceptance satisfies the guard and is the only one rendered
+    set:
+      dataTLS.acceptPlaintext: false
+      config.listen_insecure_transport:
+        accept: [plaintext]
+        reason: operator wrote this
+    asserts:
+      - matchRegex:
+          path: data["config.yaml"]
+          pattern: 'reason: operator wrote this'
+      - notMatchRegex:
+          path: data["config.yaml"]
+          pattern: 'chart default|TLS ends at'
