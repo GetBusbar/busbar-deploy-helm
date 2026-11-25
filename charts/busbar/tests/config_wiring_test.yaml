@@ -22,7 +22,7 @@ tests:
           errorPattern: secrets.create
   - it: rejects an empty governance token
     set:
-      secrets.data.BUSBAR_ADMIN_TOKEN: ""
+      secrets.data.ADMIN_TOKEN_SHA256: ""
     asserts:
       - failedTemplate:
           errorPattern: non-empty
@@ -44,24 +44,24 @@ tests:
       config.auth.admin_auth: [custom]
       config.identity-providers.custom:
         module: admin-tokens
-        token: {env: CUSTOM_TOKEN}
+        settings: {sha256: "${CUSTOM_SHA256}"}
     asserts:
       - matchRegex:
           path: data["config.yaml"]
           pattern: 'admin_auth:\s+- custom'
       - notMatchRegex:
           path: data["config.yaml"]
-          pattern: 'env: BUSBAR_ADMIN_TOKEN'
+          pattern: 'ADMIN_TOKEN_SHA256'
   - it: preserves an explicit admin-tokens provider
     set:
       secrets.create: false
       config.identity-providers.admin-tokens:
         module: admin-tokens
-        token: {env: CUSTOM_TOKEN}
+        settings: {sha256: "${CUSTOM_SHA256}"}
     asserts:
       - matchRegex:
           path: data["config.yaml"]
-          pattern: 'env: CUSTOM_TOKEN'
+          pattern: 'CUSTOM_SHA256'
   - it: ignores an unused governance store default when config supplies the store
     set:
       governance.store.module: sqlite
@@ -93,10 +93,10 @@ tests:
           pattern: 'locked: false'
   - it: names the missing governance token key
     set:
-      governance.adminTokenEnv: OTHER_ADMIN_TOKEN
+      governance.adminTokenEnv: OTHER_SHA256
     asserts:
       - failedTemplate:
-          errorPattern: 'secrets.data has no "OTHER_ADMIN_TOKEN" key'
+          errorPattern: 'secrets.data has no "OTHER_SHA256" key'
   - it: explains a null config instead of a type error
     set:
       config: null
@@ -116,7 +116,7 @@ tests:
           pattern: 'admin_auth:\s+- admin-tokens'
       - matchRegex:
           path: data["config.yaml"]
-          pattern: 'token:\s+env: BUSBAR_ADMIN_TOKEN'
+          pattern: 'settings:\s+sha256: "?\$\{ADMIN_TOKEN_SHA256\}"?'
       - matchRegex:
           path: data["config.yaml"]
           pattern: 'store:\s+module: memory'
@@ -225,3 +225,28 @@ tests:
     asserts:
       - failedTemplate:
           errorPattern: 'governance\.dbPath'
+  - it: stamps config_version 1 as the first key of config.yaml (1.6 refuses an unstamped read-only config)
+    asserts:
+      - matchRegex:
+          path: data["config.yaml"]
+          pattern: '^config_version: 1\n'
+  - it: stamps config_version on the non-governance render too
+    values: [../ci/default-values.yaml]
+    asserts:
+      - matchRegex:
+          path: data["config.yaml"]
+          pattern: '^config_version: 1\n'
+  - it: treats config_version as chart-managed
+    set:
+      config.config_version: 0
+    asserts:
+      - failedTemplate:
+          errorPattern: config.config_version is chart-managed
+  - it: governance renders the 1.6 admin-tokens form and never the refused token key
+    asserts:
+      - matchRegex:
+          path: data["config.yaml"]
+          pattern: 'admin-tokens:\s+module: admin-tokens\s+settings:\s+sha256: "?\$\{ADMIN_TOKEN_SHA256\}"?'
+      - notMatchRegex:
+          path: data["config.yaml"]
+          pattern: '\n\s+token:'
