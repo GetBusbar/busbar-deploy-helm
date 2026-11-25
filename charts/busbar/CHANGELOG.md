@@ -2,6 +2,8 @@
 
 ## 0.4.0
 
+- **Config shapes 1.6 accepts.** The chart renders `listen_insecure_transport` (plaintext acceptance) on the 0.0.0.0 data listener when `dataTLS` is off; without it 1.6 refuses to boot (BUSBAR-3172). README, values comments, help text and CI fixtures put `models` under `pools:` (a root `models:` is refused in 1.6).
+
 - **Auth chain in examples and fixtures.** busbar 1.6 refuses an empty `auth.chain` at boot; the README, values comments, empty-config help text and CI fixtures now use the explicit open relay `chain: [anonymous]` with `role_bindings.anonymous`. The chart itself never rendered a chain, so rendered output is unchanged.
 
 - **Config format and admin token (busbar 1.6).** config.yaml now starts with `config_version: 1`, without which 1.6 treats the read-only ConfigMap as a 1.5 file and refuses to boot. With `governance.enabled` the chart renders the 1.6 operator credential, `identity-providers.admin-tokens.settings.sha256: "${<governance.adminTokenEnv>}"`, instead of the refused 1.5 `token:` form. **BREAKING:** `governance.adminTokenEnv` now defaults to `ADMIN_TOKEN_SHA256` and the Secret key must hold the SHA-256 (64 lower-case hex) of the admin token, not the token. `config.config_version` is chart-managed.

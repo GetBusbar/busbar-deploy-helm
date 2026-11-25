@@ -51,10 +51,10 @@ config:
   providers:
     anthropic:
       api_key: { env: ANTHROPIC_KEY }
-  models:
-    claude:
-      provider: anthropic
   pools:
+    models:
+      claude:
+        provider: anthropic
     default:
       members:
         - model: claude
@@ -144,10 +144,10 @@ config:
   providers:
     anthropic:
       api_key: { env: ANTHROPIC_KEY }
-  models:
-    claude:
-      provider: anthropic
   pools:
+    models:
+      claude:
+        provider: anthropic
     default:
       members:
         - model: claude       # `model:`, not the retired 1.4.x `target:`
@@ -177,10 +177,10 @@ config:
   providers:
     anthropic:
       api_key: { env: ANTHROPIC_KEY }
-  models:
-    claude:
-      provider: anthropic
   pools:
+    models:
+      claude:
+        provider: anthropic
     default:
       members:
         - model: claude
