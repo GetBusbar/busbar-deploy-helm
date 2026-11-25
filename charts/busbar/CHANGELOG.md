@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- **Config format and admin token (busbar 1.6).** config.yaml now starts with `config_version: 1`, without which 1.6 treats the read-only ConfigMap as a 1.5 file and refuses to boot. With `governance.enabled` the chart renders the 1.6 operator credential, `identity-providers.admin-tokens.settings.sha256: "${<governance.adminTokenEnv>}"`, instead of the refused 1.5 `token:` form. **BREAKING:** `governance.adminTokenEnv` now defaults to `ADMIN_TOKEN_SHA256` and the Secret key must hold the SHA-256 (64 lower-case hex) of the admin token, not the token. `config.config_version` is chart-managed.
+
+- **Startup probe and `/readyz` readiness.** A `startupProbe` on `/livez` (HTTPS with `dataTLS`) is sized from `startupProbe.conditionalRecordsPlanes` (default 7), `extraBudgetSeconds` and `periodSeconds` to cover the engine's 200 + 105 x P second first-start budget (default 94 x 10 s = 940 s), so a replica waiting on a shared store's first start or a 1.5.5 upgrade boot is no longer killed by liveness after about 35 s. Readiness now probes `/readyz`.
+
 - **Default memory limit raised from 256Mi to 1Gi** on the Deployment and the governance StatefulSet, to leave room for the engine's in-RAM audit buffer. A `resources.limits.memory` you set still wins.
 
 - **BREAKING: `configMutability.mode=overlay` and `configMutability.overlayFile` removed.** busbar 1.6 refuses `config.overlay` (config lives in config.yaml and the Store). The chart now fails the render for `mode: overlay` (the schema enum rejects it) and for a user-set `config.config.overlay`. For admin-API config mutation use `configMutability.mode=none` with `config.config.locked: false`. `ci/overlay-values.yaml` is replaced by `ci/mutable-values.yaml`; values.yaml, NOTES and READMEs describe 1.6.
