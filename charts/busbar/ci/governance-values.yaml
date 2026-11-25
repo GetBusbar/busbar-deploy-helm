@@ -10,7 +10,10 @@ image:
   tag: staging-c9f3d73efd25
 config:
   auth:
-    chain: []
+    chain: [anonymous]          # explicit open relay for CI; an empty chain is refused at boot
+    role_bindings:
+      anonymous:
+        "*": { allowed_pools: [default] }
   providers:
     anthropic:
       api_key:

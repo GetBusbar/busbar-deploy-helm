@@ -43,7 +43,10 @@ config:
       module: admin-tokens
       settings: { sha256: "${ADMIN_TOKEN_SHA256}" }
   auth:
-    chain: []
+    chain: [anonymous]
+    role_bindings:
+      anonymous:
+        "*": { allowed_pools: [default] }
     admin_auth: [admin-tokens]
   providers:
     anthropic:
@@ -63,7 +66,7 @@ config by **secret reference** (`api_key: { env: ANTHROPIC_KEY }`) - busbar 1.5.
 `*_env` string fields. The provider catalog ships inside the image at `/etc/busbar/providers.yaml`;
 only set `providersCatalog` to override it.
 
-`auth.chain: []` is an **open relay** and is for a first boot only; configure a real auth chain
+`auth.chain: [anonymous]` is an **open relay** and is for a first boot only; configure a real auth chain
 before you expose the data plane.
 
 ## Config mutability
@@ -133,7 +136,10 @@ config:
       module: admin-tokens
       settings: { sha256: "${ADMIN_TOKEN_SHA256}" }
   auth:
-    chain: []                 # open relay; set a real chain before exposing the data plane
+    chain: [anonymous]        # explicit open relay (an empty chain is refused at boot); set a real chain before exposing the data plane
+    role_bindings:
+      anonymous:
+        "*": { allowed_pools: [default] }
     admin_auth: [admin-tokens]
   providers:
     anthropic:

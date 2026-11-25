@@ -15,7 +15,10 @@ config:
       settings:
         sha256: "${ADMIN_TOKEN_SHA256}"
   auth:
-    chain: []
+    chain: [anonymous]          # explicit open relay for CI; an empty chain is refused at boot
+    role_bindings:
+      anonymous:
+        "*": { allowed_pools: [default] }
     admin_auth: [admin-tokens]
   providers:
     anthropic:
