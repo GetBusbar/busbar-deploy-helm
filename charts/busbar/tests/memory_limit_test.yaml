@@ -1,7 +1,7 @@
 # The shipped memory limit is 1Gi on both workloads. This suite also pins that the limit change
 # renders no audit key: the chart writes no audit block until the engine parses it.
 suite: workload memory limit
-templates: [configmap.yaml, deployment.yaml, statefulset.yaml]
+templates: [configmap.yaml, deployment.yaml, statefulset.yaml, secret.yaml]
 values: [../ci/default-values.yaml]
 tests:
   - it: ships a 1Gi memory limit on the Deployment
