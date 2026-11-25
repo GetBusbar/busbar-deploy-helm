@@ -1,0 +1,69 @@
+suite: startup probe covers the engine's first-start budget (200 + 105 x P seconds)
+templates: [deployment.yaml, statefulset.yaml]
+values: [../ci/default-values.yaml]
+tests:
+  - it: renders a startupProbe on /livez whose budget covers the default of 7 planes (935 s)
+    template: deployment.yaml
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].startupProbe
+          value:
+            httpGet: {path: /livez, port: data}
+            periodSeconds: 10
+            failureThreshold: 94
+  - it: readiness probes /readyz and liveness stays a TCP check
+    template: deployment.yaml
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].readinessProbe.httpGet
+          value: {path: /readyz, port: data}
+      - equal:
+          path: spec.template.spec.containers[0].livenessProbe.tcpSocket
+          value: {port: data}
+  - it: sizes the budget from the plane count (P=2 -> 410 s)
+    template: deployment.yaml
+    set:
+      startupProbe.conditionalRecordsPlanes: 2
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].startupProbe.failureThreshold
+          value: 41
+  - it: adds the 1.5.5 upgrade-boot migration time to the budget
+    template: deployment.yaml
+    set:
+      startupProbe.conditionalRecordsPlanes: 2
+      startupProbe.extraBudgetSeconds: 600
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].startupProbe.failureThreshold
+          value: 101
+  - it: failureThreshold x periodSeconds covers the budget for another period
+    template: deployment.yaml
+    set:
+      startupProbe.periodSeconds: 7
+      startupProbe.conditionalRecordsPlanes: 0
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].startupProbe.failureThreshold
+          value: 29
+  - it: probes over HTTPS when the data listener has TLS
+    template: deployment.yaml
+    set:
+      dataTLS.enabled: true
+      dataTLS.existingSecret: data-cert
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].startupProbe.httpGet
+          value: {path: /livez, port: data, scheme: HTTPS}
+  - it: the governance StatefulSet carries the same startupProbe and readiness path
+    template: statefulset.yaml
+    set:
+      governance.enabled: true
+      secrets.data.ADMIN_TOKEN_SHA256: 0000000000000000000000000000000000000000000000000000000000000000
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].startupProbe.failureThreshold
+          value: 94
+      - equal:
+          path: spec.template.spec.containers[0].readinessProbe.httpGet.path
+          value: /readyz
