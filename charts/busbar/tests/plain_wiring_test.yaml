@@ -2,7 +2,7 @@ suite: plain-HTTP and Service wiring
 templates: [deployment.yaml, configmap.yaml, secret.yaml, tests/test-connection.yaml, service-admin.yaml, service-headless.yaml, statefulset.yaml, networkpolicy.yaml]
 values: [../ci/default-values.yaml]
 tests:
-  - it: probes the plain data listener over HTTP on /healthz
+  - it: probes the plain data listener over HTTP, readiness on /readyz
     template: deployment.yaml
     asserts:
       - equal:
@@ -14,7 +14,7 @@ tests:
           path: spec.template.spec.containers[0].readinessProbe.httpGet.scheme
       - equal:
           path: spec.template.spec.containers[0].readinessProbe.httpGet
-          value: {path: /healthz, port: data}
+          value: {path: /readyz, port: data}
   - it: health test uses plain http without --insecure
     template: tests/test-connection.yaml
     asserts:
