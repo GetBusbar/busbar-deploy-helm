@@ -8,23 +8,23 @@ stages: [test]
   set -eu
   chart_tools="$(mktemp -d)"
   fetch() { curl --fail --silent --show-error --location "$1" -o "$2"; }
-  fetch https://get.helm.sh/helm-v3.19.0-linux-amd64.tar.gz "$chart_tools/helm.tar.gz"
-  printf '%s  %s\n' a7f81ce08007091b86d8bd696eb4d86b8d0f2e1b9f6c714be62f82f96a594496 "$chart_tools/helm.tar.gz" | sha256sum --check
+  fetch https://get.helm.sh/helm-v3.19.0-linux-arm64.tar.gz "$chart_tools/helm.tar.gz"
+  printf '%s  %s\n' 440cf7add0aee27ebc93fada965523c1dc2e0ab340d4348da2215737fc0d76ad "$chart_tools/helm.tar.gz" | sha256sum --check
   tar -xzf "$chart_tools/helm.tar.gz" -C "$chart_tools"
-  export PATH="$chart_tools/linux-amd64:$PATH"
+  export PATH="$chart_tools/linux-arm64:$PATH"
   export HELM_PLUGINS="$chart_tools/plugins"
 
 chart-tests:
   stage: test
-  tags: [size-s]
+  tags: [size-s-arm]
   timeout: 15m
   script:
     - *tools
     # The release tarball (binary + plugin.yaml) unpacked straight into HELM_PLUGINS: no install
     # hook runs, and the bytes are checked against a pinned digest rather than a movable git tag.
     - |
-      fetch https://github.com/helm-unittest/helm-unittest/releases/download/v1.0.3/helm-unittest-linux-amd64-1.0.3.tgz "$chart_tools/unittest.tgz"
-      printf '%s  %s\n' 9761f23d9509c98770c026e019e743b524b57010f4bc29175f78d2582ace0633 "$chart_tools/unittest.tgz" | sha256sum --check
+      fetch https://github.com/helm-unittest/helm-unittest/releases/download/v1.0.3/helm-unittest-linux-arm64-1.0.3.tgz "$chart_tools/unittest.tgz"
+      printf '%s  %s\n' 1e645d96b36582cd8b9fbd53240110267f14d80aa01137341251c60438bbe6b0 "$chart_tools/unittest.tgz" | sha256sum --check
       mkdir -p "$HELM_PLUGINS/unittest"
       tar -xzf "$chart_tools/unittest.tgz" -C "$HELM_PLUGINS/unittest"
     - helm unittest charts/busbar
@@ -37,15 +37,15 @@ chart-tests:
 # cert-manager and is covered by chart-tests' render assertions only.
 chart-install:
   stage: test
-  tags: [size-s]
+  tags: [size-s-arm]
   timeout: 40m
   script:
     - *tools
     - |
-      fetch https://github.com/kubernetes-sigs/kind/releases/download/v0.30.0/kind-linux-amd64 "$chart_tools/kind"
-      printf '%s  %s\n' 517ab7fc89ddeed5fa65abf71530d90648d9638ef0c4cde22c2c11f8097b8889 "$chart_tools/kind" | sha256sum --check
-      fetch https://dl.k8s.io/release/v1.34.1/bin/linux/amd64/kubectl "$chart_tools/kubectl"
-      printf '%s  %s\n' 7721f265e18709862655affba5343e85e1980639395d5754473dafaadcaa69e3 "$chart_tools/kubectl" | sha256sum --check
+      fetch https://github.com/kubernetes-sigs/kind/releases/download/v0.30.0/kind-linux-arm64 "$chart_tools/kind"
+      printf '%s  %s\n' 7ea2de9d2d190022ed4a8a4e3ac0636c8a455e460b9a13ccf19f15d07f4f00eb "$chart_tools/kind" | sha256sum --check
+      fetch https://dl.k8s.io/release/v1.34.1/bin/linux/arm64/kubectl "$chart_tools/kubectl"
+      printf '%s  %s\n' 420e6110e3ba7ee5a3927b5af868d18df17aae36b720529ffa4e9e945aa95450 "$chart_tools/kubectl" | sha256sum --check
       chmod +x "$chart_tools/kind" "$chart_tools/kubectl"
       export PATH="$chart_tools:$PATH"
       cluster="chart-install-$CI_JOB_ID"
