@@ -250,3 +250,16 @@ tests:
       - notMatchRegex:
           path: data["config.yaml"]
           pattern: '\n\s+token:'
+  - it: accepts the plaintext data listener explicitly (0.0.0.0 without TLS is refused, BUSBAR-3172)
+    asserts:
+      - matchRegex:
+          path: data["config.yaml"]
+          pattern: 'listen_insecure_transport: \{ accept: \[plaintext\], reason: "[^"\n]+" \}'
+  - it: writes no plaintext acceptance when the data listener has TLS
+    set:
+      dataTLS.enabled: true
+      dataTLS.existingSecret: data-cert
+    asserts:
+      - notMatchRegex:
+          path: data["config.yaml"]
+          pattern: 'listen_insecure_transport'
