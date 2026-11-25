@@ -106,7 +106,10 @@ affinity: {}
 #         module: admin-tokens
 #         settings: { sha256: "${ADMIN_TOKEN_SHA256}" }
 #     auth:
-#       chain: []                 # [] is an OPEN RELAY; set a real chain in prod
+#       chain: [anonymous]        # explicit OPEN RELAY (an empty chain is refused at boot); set a real chain in prod
+#       role_bindings:
+#         anonymous:
+#           "*": { allowed_pools: [default] }
 #       admin_auth: [admin-tokens]
 #     providers:
 #       anthropic:

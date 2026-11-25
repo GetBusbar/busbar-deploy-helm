@@ -30,3 +30,13 @@ tests:
       - notMatchRegex:
           path: data["config.yaml"]
           pattern: 'overlay'
+  - it: every install fixture names a non-empty auth chain (1.6 refuses an empty one at boot)
+    values: [../ci/default-values.yaml]
+    template: configmap.yaml
+    asserts:
+      - matchRegex:
+          path: data["config.yaml"]
+          pattern: 'chain:\s+- anonymous'
+      - notMatchRegex:
+          path: data["config.yaml"]
+          pattern: 'chain: \[\]'
