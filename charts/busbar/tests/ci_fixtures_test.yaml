@@ -40,3 +40,13 @@ tests:
       - notMatchRegex:
           path: data["config.yaml"]
           pattern: 'chain: \[\]'
+  - it: install fixtures put models under pools (a root models key is refused in 1.6)
+    values: [../ci/default-values.yaml]
+    template: configmap.yaml
+    asserts:
+      - matchRegex:
+          path: data["config.yaml"]
+          pattern: '\npools:\n(\s+.*\n)*?\s+models:\n\s+claude-sonnet:'
+      - notMatchRegex:
+          path: data["config.yaml"]
+          pattern: '\nmodels:'
