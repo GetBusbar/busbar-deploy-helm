@@ -36,12 +36,12 @@ helm install my-busbar busbar/busbar -f - <<'EOF'
 secrets:
   data:
     ANTHROPIC_KEY: sk-ant-...
-    BUSBAR_ADMIN_TOKEN: a-long-random-admin-token
+    ADMIN_TOKEN_SHA256: "<sha256 hex of your admin token>"   # e.g. printf %s "$TOKEN" | sha256sum
 config:
   identity-providers:
     admin-tokens:
       module: admin-tokens
-      token: { env: BUSBAR_ADMIN_TOKEN }
+      settings: { sha256: "${ADMIN_TOKEN_SHA256}" }
   auth:
     chain: []
     admin_auth: [admin-tokens]
@@ -126,12 +126,12 @@ otherwise refuse to boot.
 secrets:
   data:
     ANTHROPIC_KEY: sk-ant-...
-    BUSBAR_ADMIN_TOKEN: a-long-random-admin-token
+    ADMIN_TOKEN_SHA256: "<sha256 hex of your admin token>"   # e.g. printf %s "$TOKEN" | sha256sum
 config:
   identity-providers:
     admin-tokens:
       module: admin-tokens
-      token: { env: BUSBAR_ADMIN_TOKEN }
+      settings: { sha256: "${ADMIN_TOKEN_SHA256}" }
   auth:
     chain: []                 # open relay; set a real chain before exposing the data plane
     admin_auth: [admin-tokens]
@@ -149,8 +149,8 @@ config:
 
 ### With governance
 
-Governance requires an admin token: put it in `secrets.data` under the key named by
-`governance.adminTokenEnv` (default `BUSBAR_ADMIN_TOKEN`); the chart wires
+Governance requires the SHA-256 (64 lower-case hex) of your admin token, not the token itself (busbar 1.6 refuses the 1.5 `token:` form). Put the digest in `secrets.data` under the key named by
+`governance.adminTokenEnv` (default `ADMIN_TOKEN_SHA256`); the chart wires
 `identity-providers.admin-tokens` and `auth.admin_auth` for you. (`helm install` fails fast if it
 is missing.)
 
@@ -166,7 +166,7 @@ governance:
 secrets:
   data:
     ANTHROPIC_KEY: sk-ant-...
-    BUSBAR_ADMIN_TOKEN: super-secret-admin-token
+    ADMIN_TOKEN_SHA256: "<sha256 hex of your admin token>"
 config:
   providers:
     anthropic:
@@ -248,7 +248,7 @@ networkPolicy:
 | `secrets.existingSecret` | Use an existing Secret | `""` |
 | `secrets.data` | Key/value secret data injected as env vars | `{}` |
 | `governance.enabled` | Enable governance (StatefulSet + PVC, replicas=1) | `false` |
-| `governance.adminTokenEnv` | Secret key holding the admin token | `BUSBAR_ADMIN_TOKEN` |
+| `governance.adminTokenEnv` | Secret key holding the admin token | `ADMIN_TOKEN_SHA256` |
 | `governance.store.module` | `store:` module. Non-`memory` needs a signed store plugin you supply | `memory` |
 | `governance.dbPath` | Governance DB path (`store.settings.db_path`, non-`memory` only) | `/var/lib/busbar/governance.db` |
 | `governance.persistence.size` | Governance PVC size | `1Gi` |

@@ -12,8 +12,8 @@ config:
   identity-providers:
     admin-tokens:
       module: admin-tokens
-      token:
-        env: BUSBAR_ADMIN_TOKEN
+      settings:
+        sha256: "${ADMIN_TOKEN_SHA256}"
   auth:
     chain: []
     admin_auth: [admin-tokens]
@@ -33,7 +33,7 @@ secrets:
   create: true
   data:
     ANTHROPIC_KEY: ci-dummy-anthropic-key
-    BUSBAR_ADMIN_TOKEN: ci-dummy-admin-token
+    ADMIN_TOKEN_SHA256: "0000000000000000000000000000000000000000000000000000000000000000"
 service:
   admin:
     enabled: true
