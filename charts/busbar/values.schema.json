@@ -218,6 +218,15 @@
         "minAvailable": { "type": ["integer", "string"] }
       }
     },
+    "startupProbe": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "conditionalRecordsPlanes": { "type": "integer", "minimum": 0 },
+        "extraBudgetSeconds": { "type": "integer", "minimum": 0 },
+        "periodSeconds": { "type": "integer", "minimum": 1 }
+      }
+    },
     "reloadOnConfigChange": { "type": "boolean" }
   }
 }

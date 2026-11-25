@@ -7,6 +7,12 @@ when governance.enabled, so the Deployment never carries it.
 {{- define "busbar.podSpec" -}}
 {{- $fullName := include "busbar.fullname" . -}}
 {{- $mountProviders := or .Values.providersCatalog (and .Values.existingConfigMap .Values.existingConfigMapHasProviders) -}}
+{{- /* Startup budget the engine documents (docs/operations.md, first start with several
+       replicas): 200 + 105 x P seconds, P = conditional-records planes, plus any extra for the
+       one-time 1.5.5 upgrade boot. failureThreshold x periodSeconds must cover it: a probe kill
+       resets a waiter's takeover window. */ -}}
+{{- $startupPeriod := max 1 (int .Values.startupProbe.periodSeconds) -}}
+{{- $startupBudget := add 200 (mul 105 (int .Values.startupProbe.conditionalRecordsPlanes)) (int .Values.startupProbe.extraBudgetSeconds) -}}
 metadata:
   labels:
     {{- include "busbar.selectorLabels" . | nindent 4 }}
@@ -58,6 +64,17 @@ spec:
           containerPort: 8081
           protocol: TCP
         {{- end }}
+      # No listener is bound while a replica waits on another's first start of a shared store or
+      # migrates a 1.5.5 dataset, so liveness and readiness only begin once /livez answers.
+      startupProbe:
+        httpGet:
+          path: /livez
+          port: data
+          {{- if .Values.dataTLS.enabled }}
+          scheme: HTTPS
+          {{- end }}
+        periodSeconds: {{ $startupPeriod }}
+        failureThreshold: {{ div (add $startupBudget (sub $startupPeriod 1)) $startupPeriod }}
       # Upstream availability is readiness, never a reason to restart the gateway.
       livenessProbe:
         tcpSocket:
@@ -66,7 +83,7 @@ spec:
         periodSeconds: 10
       readinessProbe:
         httpGet:
-          path: /healthz
+          path: /readyz
           port: data
           {{- if .Values.dataTLS.enabled }}
           scheme: HTTPS

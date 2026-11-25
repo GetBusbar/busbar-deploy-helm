@@ -313,6 +313,21 @@ podDisruptionBudget:
   # -- Minimum available pods during disruption.
   minAvailable: 1
 
+# -- Startup probe on /livez (the data listener binds only after a first start or migration
+# finishes). busbar documents a startup budget of 200 + 105 x P seconds, where P is the number
+# of conditional-records planes configured (docs/operations.md, "First start with several
+# replicas"); the chart sets failureThreshold = ceil(budget / periodSeconds). Killing a waiter
+# early resets its takeover window, so do not shrink this below the budget.
+startupProbe:
+  # -- P: conditional-records planes configured. 7 is the default (a 935 s budget).
+  conditionalRecordsPlanes: 7
+  # -- Seconds added to the budget for the one-time 1.5.5 upgrade boot (M, the migration time
+  # before the listener binds; measure it on a copy of the dataset). Each store data step must
+  # fit whole. 0 for a fresh install or a 1.6 dataset.
+  extraBudgetSeconds: 0
+  # -- Probe period in seconds.
+  periodSeconds: 10
+
 # -- Restart pods when the chart-rendered ConfigMap/Secret changes, via a checksum
 # annotation. Only what the chart renders is hashed: with existingConfigMap or
 # secrets.existingSecret, roll the pods yourself after changing them. When
