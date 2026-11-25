@@ -21,6 +21,8 @@ helm repo update
 helm install my-busbar busbar/busbar -f my-values.yaml
 ```
 
+The data listener needs one explicit choice: `--set dataTLS.enabled=true,dataTLS.existingSecret=<secret>` (busbar serves TLS) or `--set dataTLS.acceptPlaintext=true` (TLS ends at your Service/Ingress/mesh); with neither, the render fails.
+
 `config` is **required and has no default.** busbar is a gateway in front of upstream LLM
 providers, and it exits 1 at boot without a `providers` map
 (`[error] config.yaml: invalid YAML: missing field 'providers'`), so there is no honest

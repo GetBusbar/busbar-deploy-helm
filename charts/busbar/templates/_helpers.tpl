@@ -169,6 +169,10 @@ config the user actually needs instead of shipping a CrashLoopBackOff.
 {{- /* `tls` is always chart-managed: the probes and the helm test pick HTTP or HTTPS
        from dataTLS.enabled, so a data-listener TLS block set only in config would
        leave them speaking HTTP to an HTTPS listener and crash-loop the pod. */ -}}
+{{- /* BUSBAR-3172: the plaintext acceptance is the operator's statement, never a chart default. */ -}}
+{{- if and (not .Values.dataTLS.enabled) (not .Values.dataTLS.acceptPlaintext) (not (hasKey $userCfg "listen_insecure_transport")) -}}
+{{- fail "\n\nThe data listener binds 0.0.0.0 and busbar 1.6 refuses a non-loopback listener without TLS unless you accept the plaintext in writing (BUSBAR-3172). The chart does not accept it for you.\n\nFix one of:\n  --set dataTLS.enabled=true,dataTLS.existingSecret=<secret>   (serve TLS from busbar)\n  --set dataTLS.acceptPlaintext=true   (TLS ends at your Service/Ingress/mesh)\n" -}}
+{{- end -}}
 {{- $managed := list "config_version" "listen" "admin_listen" "tls" -}}
 {{- if .Values.adminTLS.enabled -}}{{- $managed = append $managed "admin_tls" -}}{{- end -}}
 {{- range $key := $managed -}}
