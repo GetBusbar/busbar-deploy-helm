@@ -35,6 +35,8 @@ chart-tests:
 # mode), `--wait` until the engine pod is Ready (its readinessProbe is GET /healthz) and then
 # `helm test`, which curls /healthz through the data Service. The admin-mtls fixture needs
 # cert-manager and is covered by chart-tests' render assertions only.
+# Stays on GCP size-s-arm until a Docker-capable on-prem pool exists: kind needs a privileged Docker daemon, which
+# no on-prem pool admits (GCP OFF residual, OWNER-BATCH-1000 7a).
 chart-install:
   stage: test
   tags: [size-s-arm]
