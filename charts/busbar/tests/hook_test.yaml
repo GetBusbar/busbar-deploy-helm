@@ -1,0 +1,79 @@
+suite: health hook isolation
+templates: [tests/test-connection.yaml]
+values: [../ci/default-values.yaml]
+tests:
+  - it: runs as a Helm test and fails on an HTTP error
+    asserts:
+      - equal:
+          path: metadata.annotations["helm.sh/hook"]
+          value: "test"
+      - equal:
+          path: metadata.annotations["helm.sh/hook-delete-policy"]
+          value: "hook-succeeded,hook-failed"
+      - equal:
+          path: spec.activeDeadlineSeconds
+          value: 90
+      - equal:
+          path: spec.containers[0].command
+          value: ["curl"]
+      - contains:
+          path: spec.containers[0].args
+          content: "--fail"
+      - contains:
+          path: spec.containers[0].args
+          content: "--location"
+      - contains:
+          path: spec.containers[0].args
+          content: "--max-redirs"
+      - contains:
+          path: spec.containers[0].args
+          content: "--retry-max-time"
+  - it: declares CPU and memory requests and limits for quota admission
+    asserts:
+      - equal:
+          path: spec.containers[0].resources
+          value:
+            requests: { cpu: 10m, memory: 16Mi }
+            limits: { cpu: 100m, memory: 64Mi }
+  - it: does not mount an unused Kubernetes API credential
+    asserts:
+      - equal:
+          path: spec.automountServiceAccountToken
+          value: false
+  - it: is not selected by the workload, Service, HPA or PDB selectors
+    asserts:
+      - notExists:
+          path: metadata.labels["app.kubernetes.io/name"]
+      - equal:
+          path: metadata.labels["app.kubernetes.io/instance"]
+          value: RELEASE-NAME
+      - equal:
+          path: metadata.labels["app.kubernetes.io/component"]
+          value: test
+  - it: renders configurable test.image repository, tag, pullPolicy, and imagePullSecrets for air-gapped registries
+    set:
+      test.image.repository: registry.internal/mirror/curl
+      test.image.tag: "8.12.0"
+      test.image.pullPolicy: Always
+      imagePullSecrets:
+        - name: internal-regcred
+    asserts:
+      - equal:
+          path: spec.containers[0].image
+          value: registry.internal/mirror/curl:8.12.0
+      - equal:
+          path: spec.containers[0].imagePullPolicy
+          value: Always
+      - equal:
+          path: spec.imagePullSecrets
+          value:
+            - name: internal-regcred
+  - it: supports immutable test.image.digest pinning with or without tag
+    set:
+      test.image.repository: registry.internal/mirror/curl
+      test.image.tag: ""
+      test.image.digest: sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
+    asserts:
+      - equal:
+          path: spec.containers[0].image
+          value: registry.internal/mirror/curl@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef

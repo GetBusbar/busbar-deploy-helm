@@ -1,0 +1,398 @@
+suite: data-plane workload extras
+templates:
+  - hpa.yaml
+  - ingress.yaml
+  - serviceaccount.yaml
+  - service-admin.yaml
+  - service-data.yaml
+  - deployment.yaml
+  - configmap.yaml
+  - secret.yaml
+  - tests/test-connection.yaml
+values:
+  - ../ci/default-values.yaml
+tests:
+  - it: accepts a CPU target above the request (HPA utilization may exceed 100)
+    set:
+      fullnameOverride: custom-workload
+      autoscaling.enabled: true
+      autoscaling.targetCPUUtilizationPercentage: 150
+      config.plugins.enabled: true
+      config.store.module: postgres
+    asserts:
+      - equal:
+          path: spec.metrics[0].resource.target.averageUtilization
+          value: 150
+        template: hpa.yaml
+      - equal:
+          path: spec.scaleTargetRef.kind
+          value: Deployment
+        template: hpa.yaml
+      - equal:
+          path: spec.scaleTargetRef.apiVersion
+          value: apps/v1
+        template: hpa.yaml
+      - equal:
+          path: spec.scaleTargetRef.name
+          value: custom-workload
+        template: hpa.yaml
+      - equal:
+          path: metadata.name
+          value: custom-workload
+        template: deployment.yaml
+  - it: rejects an inverted autoscaling replica range
+    template: hpa.yaml
+    set:
+      autoscaling.enabled: true
+      autoscaling.minReplicas: 5
+      autoscaling.maxReplicas: 1
+    asserts:
+      - failedTemplate:
+          errorMessage: autoscaling.minReplicas (5) must not exceed autoscaling.maxReplicas (1)
+  - it: routes the Ingress only to the data Service
+    release:
+      name: test-release
+    set:
+      service.data.port: 8443
+      ingress.className: "on"
+      ingress.enabled: true
+      ingress.hosts:
+        - host: gw.example.com
+          paths:
+            - path: /
+      ingress.tls:
+        - secretName: gw-tls
+          hosts:
+            - gw.example.com
+    asserts:
+      - equal:
+          path: spec.rules[0].http.paths[0].backend.service.name
+          value: test-release-busbar-data
+        template: ingress.yaml
+      - equal:
+          path: spec.rules[0].http.paths[0].backend.service.port.number
+          value: 8443
+        template: ingress.yaml
+      - equal:
+          path: spec.ingressClassName
+          value: "on"
+        template: ingress.yaml
+      - equal:
+          path: spec.ports[0].port
+          value: 8443
+        template: service-data.yaml
+  - it: does not automount an API token on the ServiceAccount
+    template: serviceaccount.yaml
+    asserts:
+      - equal:
+          path: automountServiceAccountToken
+          value: false
+  - it: keeps the admin Service cluster-internal
+    template: service-admin.yaml
+    set:
+      service.admin.enabled: true
+      service.admin.type: LoadBalancer
+      adminTLS.enabled: true
+      adminTLS.existingSecret: admin-cert
+      adminTLS.clientCASecret: admin-ca
+    asserts:
+      - failedTemplate:
+          errorPattern: "/service/admin/type': value must be 'ClusterIP'"
+
+  - it: rejects enabled ingress without any hosts
+    template: ingress.yaml
+    set:
+      ingress.enabled: true
+    asserts:
+      - failedTemplate:
+          errorPattern: hosts
+  - it: rejects an ingress host without any paths
+    template: ingress.yaml
+    set:
+      ingress.enabled: true
+      ingress.hosts: [{host: gw.example.com, paths: []}]
+    asserts:
+      - failedTemplate:
+          errorPattern: paths
+  - it: renders a DNS label for a dotted release name
+    template: service-data.yaml
+    release:
+      name: team.prod
+    asserts:
+      - matchRegex:
+          path: metadata.name
+          pattern: '^team-prod-busbar-[a-f0-9]{10}-data$'
+  - it: preserves the spelling of boolean-like Secret keys and renders base64 data
+    template: secret.yaml
+    set:
+      secrets.data.NO: test-key
+    asserts:
+      - equal:
+          path: data["NO"]
+          value: dGVzdC1rZXk=
+      - notExists:
+          path: stringData
+  - it: hashes the final b in a 59-character fullname for the data Service
+    template: service-data.yaml
+    set:
+      fullnameOverride: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaab
+    asserts:
+      - equal:
+          path: metadata.name
+          value: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa-e06b56142e-data
+  - it: hashes the final c in a 59-character fullname for the data Service
+    template: service-data.yaml
+    set:
+      fullnameOverride: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaac
+    asserts:
+      - equal:
+          path: metadata.name
+          value: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa-c4eddee1da-data
+  - it: retains an existing data Service name when explicitly set
+    template: service-data.yaml
+    set:
+      service.data.nameOverride: "on"
+    asserts:
+      - equal:
+          path: metadata.name
+          value: "on"
+  - it: preserves a YAML-sensitive release name in labels and selectors
+    release:
+      name: "on"
+    asserts:
+      - equal:
+          path: metadata.labels["app.kubernetes.io/instance"]
+          value: "on"
+        template: deployment.yaml
+      - equal:
+          path: spec.selector.matchLabels["app.kubernetes.io/instance"]
+          value: "on"
+        template: deployment.yaml
+      - equal:
+          path: metadata.labels["app.kubernetes.io/instance"]
+          value: "on"
+        template: service-data.yaml
+      - equal:
+          path: spec.selector["app.kubernetes.io/instance"]
+          value: "on"
+        template: service-data.yaml
+      - equal:
+          path: metadata.labels["app.kubernetes.io/instance"]
+          value: "on"
+        template: tests/test-connection.yaml
+  - it: removes the outgoing Deployment and HPA while paused
+    release:
+      upgrade: true
+    set:
+      autoscaling.enabled: true
+      governance.workloadPaused: true
+    asserts:
+      - hasDocuments:
+          count: 0
+        template: deployment.yaml
+      - hasDocuments:
+          count: 0
+        template: hpa.yaml
+  - it: bounds the version label and keeps the full image tag
+    template: deployment.yaml
+    chart:
+      appVersion: 1.6.1-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+    set:
+      image.tag: ""
+    asserts:
+      - matchRegex:
+          path: metadata.labels["app.kubernetes.io/version"]
+          pattern: '^1\.6\.1-a{57}$'
+      - equal:
+          path: spec.template.spec.containers[0].image
+          value: getbusbar/busbar:1.6.1-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+  - it: rejects CPU autoscaling when both CPU request and limit are removed
+    template: hpa.yaml
+    set:
+      autoscaling.enabled: true
+      resources.requests.cpu: null
+      resources.limits.cpu: null
+    asserts:
+      - failedTemplate:
+          errorPattern: requires a positive resources\.requests\.cpu
+  - it: accepts CPU autoscaling with a limits-only CPU quantity
+    template: hpa.yaml
+    set:
+      autoscaling.enabled: true
+      config.plugins.enabled: true
+      config.store.module: postgres
+      resources.requests.cpu: null
+      resources.limits.cpu: "1"
+    asserts:
+      - hasDocuments:
+          count: 1
+  - it: rejects CPU autoscaling with a zero exponent-form CPU request
+    template: hpa.yaml
+    set:
+      autoscaling.enabled: true
+      resources.requests.cpu: "0e0"
+      resources.limits.cpu: "1"
+    asserts:
+      - failedTemplate:
+          errorPattern: requires a positive resources\.requests\.cpu
+  - it: accepts a positive micro-CPU request for autoscaling
+    template: hpa.yaml
+    set:
+      autoscaling.enabled: true
+      config.plugins.enabled: true
+      config.store.module: postgres
+      resources.requests.cpu: 125000u
+    asserts:
+      - isKind:
+          of: HorizontalPodAutoscaler
+  - it: rejects unknown top-level chart keys via schema
+    template: deployment.yaml
+    set:
+      networkpolicy.enabled: true
+    asserts:
+      - failedTemplate:
+          errorPattern: additional properties 'networkpolicy' not allowed
+  - it: rejects preStopSleepSeconds greater than or equal to terminationGracePeriodSeconds
+    template: deployment.yaml
+    set:
+      preStopSleepSeconds: 60
+      terminationGracePeriodSeconds: 60
+    asserts:
+      - failedTemplate:
+          errorPattern: preStopSleepSeconds \(60\) must be less than terminationGracePeriodSeconds \(60\)
+  - it: rejects terminationGracePeriodSeconds=0 with default preStopSleepSeconds
+    template: deployment.yaml
+    set:
+      terminationGracePeriodSeconds: 0
+    asserts:
+      - failedTemplate:
+          errorPattern: preStopSleepSeconds \(5\) must be less than terminationGracePeriodSeconds \(0\)
+  - it: sets appProtocol https on the data Service when dataTLS is enabled
+    template: service-data.yaml
+    set:
+      dataTLS.acceptPlaintext: false
+      dataTLS.enabled: true
+      dataTLS.existingSecret: data-tls
+    asserts:
+      - equal:
+          path: spec.ports[0].appProtocol
+          value: https
+  - it: renders topologySpreadConstraints on the Deployment pod spec
+    template: deployment.yaml
+    set:
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: topology.kubernetes.io/zone
+          whenUnsatisfiable: DoNotSchedule
+    asserts:
+      - equal:
+          path: spec.template.spec.topologySpreadConstraints[0].topologyKey
+          value: topology.kubernetes.io/zone
+  - it: rejects enabled ingress without tls when plaintext is not accepted
+    template: ingress.yaml
+    set:
+      dataTLS.acceptPlaintext: false
+      dataTLS.enabled: true
+      dataTLS.existingSecret: data-tls
+      ingress.enabled: true
+      ingress.hosts:
+        - host: gw.example.com
+          paths:
+            - path: /
+    asserts:
+      - failedTemplate:
+          errorPattern: ingress\.enabled=true requires ingress\.tls
+  - it: rejects ingress with partial tls host coverage when plaintext is not accepted
+    template: ingress.yaml
+    set:
+      dataTLS.acceptPlaintext: false
+      dataTLS.enabled: true
+      dataTLS.existingSecret: data-tls
+      ingress.enabled: true
+      ingress.hosts:
+        - host: a.example.com
+          paths:
+            - path: /
+        - host: b.example.com
+          paths:
+            - path: /
+      ingress.tls:
+        - secretName: a-tls
+          hosts:
+            - a.example.com
+    asserts:
+      - failedTemplate:
+          errorPattern: ingress host "b\.example\.com" is not covered by ingress\.tls
+  - it: renders spec.tls when wildcard and exact tls hosts cover all ingress hosts
+    template: ingress.yaml
+    set:
+      dataTLS.acceptPlaintext: false
+      dataTLS.enabled: true
+      dataTLS.existingSecret: data-tls
+      ingress.enabled: true
+      ingress.hosts:
+        - host: gw.example.com
+          paths:
+            - path: /
+        - host: api.sub.example.com
+          paths:
+            - path: /
+      ingress.tls:
+        - secretName: wild-tls
+          hosts:
+            - "*.example.com"
+        - secretName: api-tls
+          hosts:
+            - api.sub.example.com
+    asserts:
+      - equal:
+          path: spec.tls[0].secretName
+          value: wild-tls
+      - equal:
+          path: spec.tls[1].hosts[0]
+          value: api.sub.example.com
+  - it: rejects multi-label ingress host covered only by a single-label wildcard in ingress.tls
+    template: ingress.yaml
+    set:
+      dataTLS.acceptPlaintext: false
+      dataTLS.enabled: true
+      dataTLS.existingSecret: data-tls
+      ingress.enabled: true
+      ingress.hosts:
+        - host: api.sub.example.com
+          paths:
+            - path: /
+      ingress.tls:
+        - secretName: wild-tls
+          hosts:
+            - "*.example.com"
+    asserts:
+      - failedTemplate:
+          errorPattern: ingress host "api\.sub\.example\.com" is not covered by ingress\.tls
+  - it: dataTLS.acceptPlaintext does NOT bypass ingress.tls requirement
+    template: ingress.yaml
+    set:
+      dataTLS.acceptPlaintext: true
+      ingress.enabled: true
+      ingress.hosts:
+        - host: gw.example.com
+          paths:
+            - path: /
+    asserts:
+      - failedTemplate:
+          errorPattern: ingress\.enabled=true requires ingress\.tls unless ingress\.acceptPlaintext=true is explicitly set
+  - it: ingress.acceptPlaintext=true allows plaintext Ingress explicitly
+    template: ingress.yaml
+    set:
+      dataTLS.acceptPlaintext: true
+      ingress.enabled: true
+      ingress.acceptPlaintext: true
+      ingress.hosts:
+        - host: gw.example.com
+          paths:
+            - path: /
+    asserts:
+      - hasDocuments:
+          count: 1
+      - notExists:
+          path: spec.tls

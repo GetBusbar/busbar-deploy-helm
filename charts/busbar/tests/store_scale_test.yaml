@@ -1,0 +1,102 @@
+suite: multi-replica store guard
+templates: [configmap.yaml]
+values: [../ci/default-values.yaml]
+tests:
+  - it: rejects replicaCount > 1 with the default in-memory store
+    set:
+      replicaCount: 2
+    asserts:
+      - failedTemplate:
+          errorPattern: 'shared durable store'
+  - it: rejects autoscaling.enabled=true with the default in-memory store
+    set:
+      autoscaling.enabled: true
+    asserts:
+      - failedTemplate:
+          errorPattern: 'shared durable store'
+  - it: rejects replicaCount > 1 with an explicit memory store
+    set:
+      replicaCount: 2
+      config.store:
+        module: memory
+    asserts:
+      - failedTemplate:
+          errorPattern: 'shared durable store'
+  - it: rejects a providersCatalog entry omitting protocol on configmap.yaml
+    set:
+      providersCatalog:
+        anthropic:
+          base_url: https://api.anthropic.com
+    asserts:
+      - failedTemplate:
+          errorPattern: 'providersCatalog\.anthropic.*protocol'
+  - it: allows replicaCount > 1 when a non-memory store is configured
+    set:
+      replicaCount: 2
+      config.plugins.enabled: true
+      config.store:
+        module: postgres
+    asserts:
+      - matchRegex:
+          path: data["config.yaml"]
+          pattern: 'module: postgres'
+  - it: rejects a non-memory config.store without the plugin subsystem
+    set:
+      replicaCount: 3
+      config.store:
+        module: postgres
+    asserts:
+      - failedTemplate:
+          errorPattern: 'config\.store\.module="postgres" is a store PLUGIN, but config\.plugins\.enabled is not true'
+  - it: rejects a non-memory config.store with plugins explicitly disabled
+    set:
+      config.plugins.enabled: false
+      config.store:
+        module: postgres
+    asserts:
+      - failedTemplate:
+          errorPattern: 'config\.plugins\.enabled is not true'
+  - it: trusts an existingConfigMap to wire its own store plugins
+    set:
+      existingConfigMap: my-config
+      replicaCount: 3
+      config.store:
+        module: postgres
+    asserts:
+      - hasDocuments:
+          count: 0
+  - it: allows autoscaling capped at maxReplicas=1 with the in-memory store
+    set:
+      autoscaling.enabled: true
+      autoscaling.minReplicas: 1
+      autoscaling.maxReplicas: 1
+    asserts:
+      - matchRegex:
+          path: data["config.yaml"]
+          pattern: 'module: memory'
+  - it: rejects null config.store
+    set:
+      config.store: null
+    asserts:
+      - failedTemplate:
+          errorPattern: "store|must be an object|type"
+  - it: rejects quoted string false on config.plugins.enabled with non-memory store
+    set:
+      config.plugins.enabled: "false"
+      config.store:
+        module: postgres
+    asserts:
+      - failedTemplate:
+          errorPattern: "enabled|boolean|not true"
+  - it: rejects retired root governance, models, and empty auth.chain
+    set:
+      config.governance: {}
+    asserts:
+      - failedTemplate:
+          errorPattern: "config\\.governance was removed"
+  - it: rejects empty auth.chain
+    set:
+      config.auth.chain: []
+    asserts:
+      - failedTemplate:
+          errorPattern: "auth\\.chain must be a non-empty array"

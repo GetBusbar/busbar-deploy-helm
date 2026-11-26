@@ -1,17 +1,37 @@
 busbar {{ .Chart.AppVersion }} has been deployed as release "{{ .Release.Name }}".
 
+{{- if .Values.governance.workloadPaused }}
+The workload is paused for a mode transition. Wait for the outgoing controller
+and all its pods to terminate before upgrading to the target chart and mode.
+{{- else }}
+{{- $dataServiceName := include "busbar.serviceName" (dict "root" . "suffix" "-data") }}
+
 WORKLOAD
 --------
 {{- if .Values.governance.enabled }}
   Governance is ENABLED -> a StatefulSet with a PVC and replicas=1.
-  store.module = {{ .Values.governance.store.module }}
-  {{- if eq .Values.governance.store.module "memory" }}
-  WARNING: the store is IN-MEMORY. Keys, group usage and ledgers reset on every
-  restart. Durable stores in busbar 1.5.x are signed store plugins and the image
-  ships none, so mount one, set config.plugins.enabled=true + config.plugins.dir,
-  then set governance.store.module to it.
+  {{- $userCfg := .Values.config | default dict }}
+  {{- $storeModule := .Values.governance.store.module | default "memory" }}
+  {{- if .Values.existingConfigMap }}
+  store: configured in ConfigMap {{ .Values.existingConfigMap }}.
+  {{- else if hasKey $userCfg "store" }}
+  {{- $userStore := $userCfg.store }}
+  {{- $userModule := "" }}
+  {{- if kindIs "map" $userStore }}{{- $userModule = get $userStore "module" | default "" }}{{- end }}
+  store: set in config.store{{ with $userModule }} (module = {{ . }}){{ end }}.
+  {{- if or (not $userModule) (eq (toString $userModule) "memory") }}
+  WARNING: the store is IN-MEMORY. Keys, group usage and ledgers reset on every restart.
+  {{- end }}
   {{- else }}
-  Durable store DB at {{ .Values.governance.dbPath }}.
+  store.module = {{ $storeModule }}
+  {{- if eq $storeModule "memory" }}
+  WARNING: the store is IN-MEMORY. Keys, group usage and ledgers reset on every
+  restart. Durable stores in busbar 1.6.0 are signed store plugins, so mount one,
+  set config.plugins.enabled=true + config.plugins.dir, pin its archive SHA-256
+  in config.plugins.fetch, then set governance.store.module to it.
+  {{- else }}
+  Durable store DB at {{ include "busbar.governanceDBPath" . }}.
+  {{- end }}
   {{- end }}
   Horizontal scale of a shared single-writer store is NOT supported.
 {{- else }}
@@ -20,13 +40,13 @@ WORKLOAD
 
 DATA PLANE (public LLM proxy, port 8080)
 ----------------------------------------
-  Service: {{ include "busbar.fullname" . }}-data ({{ .Values.service.data.type }}) on port {{ .Values.service.data.port }}
+  Service: {{ $dataServiceName }} ({{ .Values.service.data.type }}) on port {{ .Values.service.data.port }}
 
   Reach it from inside the cluster:
-    kubectl -n {{ .Release.Namespace }} port-forward svc/{{ include "busbar.fullname" . }}-data {{ .Values.service.data.port }}:{{ .Values.service.data.port }}
-    curl http{{ if .Values.dataTLS.enabled }}s{{ end }}://127.0.0.1:{{ .Values.service.data.port }}/healthz    # unauthenticated health
-    curl http{{ if .Values.dataTLS.enabled }}s{{ end }}://127.0.0.1:{{ .Values.service.data.port }}/metrics     # Prometheus metrics
-    curl http{{ if .Values.dataTLS.enabled }}s{{ end }}://127.0.0.1:{{ .Values.service.data.port }}/stats       # runtime stats
+    kubectl -n {{ .Release.Namespace }} port-forward svc/{{ $dataServiceName }} {{ .Values.service.data.port }}:{{ .Values.service.data.port }}
+    curl {{ if .Values.dataTLS.enabled }}-k https{{ else }}http{{ end }}://127.0.0.1:{{ .Values.service.data.port }}/healthz    # unauthenticated health
+    curl {{ if .Values.dataTLS.enabled }}-k https{{ else }}http{{ end }}://127.0.0.1:{{ .Values.service.data.port }}/metrics     # only if config.export configures a Prometheus exporter
+    curl {{ if .Values.dataTLS.enabled }}-k https{{ else }}http{{ end }}://127.0.0.1:{{ .Values.service.data.port }}/stats       # runtime stats
 
 {{- if .Values.ingress.enabled }}
 
@@ -38,48 +58,93 @@ DATA PLANE (public LLM proxy, port 8080)
 
 ADMIN PLANE (port 8081)
 -----------------------
-{{- if .Values.service.admin.enabled }}
-  The admin plane is EXPOSED via Service {{ include "busbar.fullname" . }}-admin (bound 0.0.0.0:8081).
+{{- $adminSvc := .Values.service.admin | default dict }}
+{{- if $adminSvc.enabled }}
+  {{- $adminServiceName := include "busbar.serviceName" (dict "root" . "suffix" "-admin") }}
+  The admin plane is EXPOSED via Service {{ $adminServiceName }} (bound 0.0.0.0:8081).
   {{- if .Values.adminTLS.enabled }}
   It requires mTLS. Present a client cert chaining to your client CA and an
   admin token (x-admin-token / Bearer) to reach /api/v1/admin/*.
-  {{- else if .Values.adminInsecure }}
-  WARNING: admin_insecure=true -> the admin plane accepts plaintext admin
-  traffic with NO mTLS. Restrict it with a NetworkPolicy (networkPolicy.enabled).
   {{- end }}
 
-  Health probe (unauthenticated, bypasses auth on the admin port too):
-    kubectl -n {{ .Release.Namespace }} port-forward svc/{{ include "busbar.fullname" . }}-admin 8081:8081
-    curl http{{ if .Values.adminTLS.enabled }}s{{ end }}://127.0.0.1:8081/healthz
+  Port-forward the admin Service to a local port:
+    kubectl -n {{ .Release.Namespace }} port-forward svc/{{ $adminServiceName }} 8081:{{ $adminSvc.port }}
+  HTTPS health checks require a client certificate and key even though /healthz
+  does not require an admin token. Use your server CA bundle and a hostname in
+  the server certificate (for cert-manager, the Service DNS name):
+    curl --cacert server-ca.crt --cert client.crt --key client.key \
+      --resolve {{ $adminServiceName }}:8081:127.0.0.1 \
+      https://{{ $adminServiceName }}:8081/healthz
 {{- else }}
   The admin plane is NOT exposed. It stays on loopback (127.0.0.1:8081) inside
-  the pod, so the gateway always satisfies its admin boot-guard and boots.
+  the pod.
 
-  To administer the gateway, port-forward into the pod's loopback:
-    kubectl -n {{ .Release.Namespace }} exec -it deploy/{{ include "busbar.fullname" . }} -- \
-      curl http://127.0.0.1:8081/healthz
+  Forward the pod's admin port to your workstation (the image has no curl):
+    kubectl -n {{ .Release.Namespace }} port-forward {{ if .Values.governance.enabled }}statefulset/{{ include "busbar.statefulSetName" . }}{{ else }}deployment/{{ include "busbar.fullname" . }}{{ end }} 8081:8081
+{{- if .Values.adminTLS.enabled }}
+  Use HTTPS with the server CA and any required client certificate and key.
+{{- else }}
+    curl http://127.0.0.1:8081/healthz
+{{- end }}
 
   To EXPOSE the admin plane cluster-wide, set service.admin.enabled=true. Because
   busbar refuses to boot with a non-loopback admin listener that lacks mTLS, you
-  must ALSO enable one of:
-    --set adminTLS.enabled=true      (recommended: mTLS)
-    --set adminInsecure=true         (insecure waiver; pair with a NetworkPolicy)
+  must ALSO enable mTLS:
+    --set service.admin.enabled=true --set adminTLS.enabled=true \
+    --set adminTLS.existingSecret=<server-tls-secret> \
+    --set adminTLS.clientCASecret=<client-ca-secret>
+{{- end }}
+
+{{- if or .Values.adminTLS.enabled .Values.dataTLS.enabled }}
+
+TLS CERTIFICATE ROTATION
+------------------------
+  busbar loads TLS certificates and client CAs once at startup. Renewing a
+  cert-manager Certificate (90-day duration, renewed 15 days before expiry) or
+  updating adminTLS/dataTLS Secrets does NOT take effect until the pod restarts.
+  {{- $tlsReloader := .Values.tlsReloader | default dict }}
+  {{- $stakater := $tlsReloader.stakater | default dict }}
+  {{- if $stakater.enabled }}
+  Stakater Reloader annotation is enabled on the workload (`secret.reloader.stakater.com/reload: {{ include "busbar.tlsSecretNames" . }}`).
+  Verify Stakater Reloader is running in the cluster so certificate renewals roll the pods.
+  {{- else }}
+  Enable `tlsReloader.stakater.enabled=true` (with Stakater Reloader installed),
+  bump `tlsReloader.rolloutTrigger` on `helm upgrade`, or restart manually after renewal:
+    kubectl -n {{ .Release.Namespace }} rollout restart {{ if .Values.governance.enabled }}statefulset/{{ include "busbar.statefulSetName" . }}{{ else }}deployment/{{ include "busbar.fullname" . }}{{ end }}
+  {{- end }}
 {{- end }}
 
 CONFIG MUTABILITY
 -----------------
-  configMutability.mode = {{ .Values.configMutability.mode }}
-{{- if eq .Values.configMutability.mode "locked" }}
+{{- $userCfgSection := (get (.Values.config | default dict) "config") | default dict }}
+{{- if not (kindIs "map" $userCfgSection) }}{{- $userCfgSection = dict }}{{- end }}
+{{- /* Same defaults configmap.yaml applies. */}}
+{{- $mut := .Values.configMutability | default dict }}
+{{- $mode := $mut.mode | default "locked" }}
+{{- if .Values.existingConfigMap }}
+  existingConfigMap is set, so the chart renders no config and configMutability
+  is not applied: config.locked comes from ConfigMap
+  {{ .Values.existingConfigMap }}.
+{{- else if hasKey $userCfgSection "locked" }}
+  config.locked: {{ $userCfgSection.locked | toJson }} (set in .Values.config.config, which overrides
+  configMutability.mode = {{ $mode }}).
+{{- else }}
+  configMutability.mode = {{ $mode }}
+{{- if eq $mode "locked" }}
+{{- if .Values.reloadOnConfigChange }}
   config.locked: true -> the admin API REFUSES config mutations. Change config by
   editing values and running `helm upgrade` (reloadOnConfigChange rolls the pods).
-{{- else if eq .Values.configMutability.mode "overlay" }}
-  config.locked: false, overlay at {{ .Values.configMutability.overlayFile }}.
-  Admin-API config mutations persist to that file. If it is on the chart's /tmp
-  emptyDir it is POD-LOCAL and EPHEMERAL: mutations are lost on restart and on
-  helm upgrade, and multiple replicas will DIVERGE.
 {{- else }}
-  The chart writes no config.locked/config.overlay: you own them in .Values.config.
+  config.locked: true -> the admin API REFUSES config mutations. Change config by
+  editing values and running `helm upgrade`, then restart the workload to pick up
+  subPath ConfigMap changes (reloadOnConfigChange is false):
+    kubectl -n {{ .Release.Namespace }} rollout restart {{ if .Values.governance.enabled }}statefulset/{{ include "busbar.statefulSetName" . }}{{ else }}deployment/{{ include "busbar.fullname" . }}{{ end }}
+{{- end }}
+{{- else }}
+  The chart writes no config.locked: you own it in .Values.config.config.
+{{- end }}
 {{- end }}
 
 Run the bundled health test any time:
   helm test {{ .Release.Name }} -n {{ .Release.Namespace }}
+{{- end }}

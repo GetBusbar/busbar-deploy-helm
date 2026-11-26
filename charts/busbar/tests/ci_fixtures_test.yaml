@@ -1,0 +1,82 @@
+suite: ct install fixtures render
+templates: [deployment.yaml, configmap.yaml, secret.yaml, certificate.yaml, networkpolicy.yaml]
+capabilities:
+  apiVersions:
+    - cert-manager.io/v1
+tests:
+  - it: admin-mtls fixture exposes the admin plane with cert-manager mTLS
+    values: [../ci/admin-mtls-values.yaml]
+    template: configmap.yaml
+    asserts:
+      - matchRegex:
+          path: data["config.yaml"]
+          pattern: 'admin_listen: "0\.0\.0\.0:8081"'
+      - matchRegex:
+          path: data["config.yaml"]
+          pattern: 'client_ca:\s+file: /etc/busbar/tls/admin-ca/ca\.crt'
+  - it: admin-mtls fixture issues the admin certificate
+    values: [../ci/admin-mtls-values.yaml]
+    template: certificate.yaml
+    asserts:
+      - hasDocuments:
+          count: 1
+  - it: mutable fixture unlocks config with no overlay file
+    values: [../ci/mutable-values.yaml]
+    template: configmap.yaml
+    asserts:
+      - matchRegex:
+          path: data["config.yaml"]
+          pattern: 'locked: false'
+      - notMatchRegex:
+          path: data["config.yaml"]
+          pattern: 'overlay'
+  - it: default fixture has a nonempty data auth chain
+    values: [../ci/default-values.yaml]
+    template: configmap.yaml
+    asserts:
+      - matchRegex:
+          path: data["config.yaml"]
+          pattern: 'chain:\s+- anonymous'
+      - notMatchRegex:
+          path: data["config.yaml"]
+          pattern: 'chain: \[\]'
+  - it: governance fixture has a nonempty data auth chain
+    values: [../ci/governance-values.yaml]
+    template: configmap.yaml
+    asserts:
+      - matchRegex:
+          path: data["config.yaml"]
+          pattern: 'chain:\s+- anonymous'
+      - notMatchRegex:
+          path: data["config.yaml"]
+          pattern: 'chain: \[\]'
+  - it: mutable fixture has a nonempty data auth chain
+    values: [../ci/mutable-values.yaml]
+    template: configmap.yaml
+    asserts:
+      - matchRegex:
+          path: data["config.yaml"]
+          pattern: 'chain:\s+- anonymous'
+      - notMatchRegex:
+          path: data["config.yaml"]
+          pattern: 'chain: \[\]'
+  - it: admin-mtls fixture has a nonempty data auth chain
+    values: [../ci/admin-mtls-values.yaml]
+    template: configmap.yaml
+    asserts:
+      - matchRegex:
+          path: data["config.yaml"]
+          pattern: 'chain:\s+- anonymous'
+      - notMatchRegex:
+          path: data["config.yaml"]
+          pattern: 'chain: \[\]'
+  - it: install fixtures put models under pools (a root models key is refused in 1.6)
+    values: [../ci/default-values.yaml]
+    template: configmap.yaml
+    asserts:
+      - matchRegex:
+          path: data["config.yaml"]
+          pattern: '\npools:\n(\s+.*\n)*?\s+models:\n\s+claude-sonnet:'
+      - notMatchRegex:
+          path: data["config.yaml"]
+          pattern: '\nmodels:'

@@ -1,0 +1,135 @@
+suite: install notes
+templates:
+  - NOTES.txt
+values:
+  - ../ci/governance-values.yaml
+tests:
+  - it: lists both Secrets needed to expose admin mTLS
+    asserts:
+      - matchRegexRaw:
+          pattern: '--set service\.admin\.enabled=true --set adminTLS\.enabled=true'
+      - matchRegexRaw:
+          pattern: '--set adminTLS\.existingSecret=<server-tls-secret>'
+      - matchRegexRaw:
+          pattern: '--set adminTLS\.clientCASecret=<client-ca-secret>'
+  - it: reports a paused transition without workload or connection instructions
+    set:
+      governance.workloadPaused: true
+    asserts:
+      - matchRegexRaw:
+          pattern: 'workload is paused for a mode transition'
+      - notMatchRegexRaw:
+          pattern: 'StatefulSet|Deployment|port-forward|helm test'
+  - it: reports the store module from config.store when the user supplies it
+    set:
+      config.store.module: sqlite
+      config.plugins.enabled: true
+    asserts:
+      - notMatchRegexRaw:
+          pattern: IN-MEMORY
+      - matchRegexRaw:
+          pattern: 'store: set in config.store \(module = sqlite\)'
+  - it: does not claim the chart locked an existing ConfigMap
+    set:
+      existingConfigMap: my-config
+    asserts:
+      - notMatchRegexRaw:
+          pattern: 'config.locked: true'
+  - it: reports a user-set unlocked config instead of the mode default
+    set:
+      config.config.locked: false
+    asserts:
+      - notMatchRegexRaw:
+          pattern: 'config.locked: true'
+  - it: renders when config.store is not a map
+    set:
+      config.store: foo
+    asserts:
+      - matchRegexRaw:
+          pattern: 'store: set in config.store\.'
+  - it: does not tell a config.store user to set governance.store.module
+    set:
+      config.store.module: memory
+    asserts:
+      - matchRegexRaw:
+          pattern: IN-MEMORY
+      - notMatchRegexRaw:
+          pattern: 'set governance\.store\.module'
+  - it: does not call a non-map config.store durable
+    set:
+      config.store: foo
+      governance.store.module: sqlite
+      config.plugins.enabled: true
+    asserts:
+      - notMatchRegexRaw:
+          pattern: 'store.module = sqlite'
+  - it: warns that an empty config.store is in-memory
+    set:
+      config.store: {}
+    asserts:
+      - matchRegexRaw:
+          pattern: IN-MEMORY
+  - it: renders when configMutability is null and reports the locked default
+    set:
+      configMutability: null
+    asserts:
+      - matchRegexRaw:
+          pattern: 'configMutability.mode = locked'
+  - it: health hints tolerate the private data-listener certificate
+    set:
+      dataTLS.enabled: true
+      dataTLS.existingSecret: data-cert
+    asserts:
+      - matchRegexRaw:
+          pattern: 'curl -k https://127\.0\.0\.1:8080/healthz'
+  - it: reports the chart-applied lock in the default locked mode
+    asserts:
+      - matchRegexRaw:
+          pattern: 'config\.locked: true -> the admin API REFUSES config mutations'
+      - matchRegexRaw:
+          pattern: 'reloadOnConfigChange rolls the pods'
+  - it: tells the operator to rollout restart the StatefulSet when reloadOnConfigChange is false
+    release:
+      name: my-busbar
+      namespace: gw-ns
+    set:
+      reloadOnConfigChange: false
+    asserts:
+      - notMatchRegexRaw:
+          pattern: 'reloadOnConfigChange rolls the pods'
+      - matchRegexRaw:
+          pattern: 'kubectl -n gw-ns rollout restart statefulset/my-busbar'
+  - it: tells the operator to rollout restart the Deployment when reloadOnConfigChange is false
+    release:
+      name: my-busbar
+      namespace: gw-ns
+    set:
+      governance.enabled: false
+      reloadOnConfigChange: false
+    asserts:
+      - notMatchRegexRaw:
+          pattern: 'reloadOnConfigChange rolls the pods'
+      - matchRegexRaw:
+          pattern: 'kubectl -n gw-ns rollout restart deployment/my-busbar'
+  - it: prints TLS certificate rotation guidance when dataTLS is enabled
+    release:
+      name: my-busbar
+      namespace: gw-ns
+    set:
+      dataTLS.enabled: true
+      dataTLS.existingSecret: data-cert
+    asserts:
+      - matchRegexRaw:
+          pattern: 'TLS CERTIFICATE ROTATION'
+      - matchRegexRaw:
+          pattern: 'tlsReloader\.stakater\.enabled=true'
+      - matchRegexRaw:
+          pattern: 'kubectl -n gw-ns rollout restart statefulset/my-busbar'
+  - it: notes Stakater Reloader annotation when tlsReloader.stakater.enabled is true
+    set:
+      dataTLS.enabled: true
+      dataTLS.existingSecret: data-cert
+      tlsReloader.stakater.enabled: true
+    asserts:
+      - matchRegexRaw:
+          pattern: 'secret\.reloader\.stakater\.com/reload: data-cert'
