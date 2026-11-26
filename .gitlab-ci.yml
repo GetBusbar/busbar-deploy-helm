@@ -16,7 +16,7 @@ stages: [test]
 
 chart-tests:
   stage: test
-  tags: [size-s-arm]
+  tags: [arm]
   timeout: 15m
   script:
     - *tools
