@@ -9,7 +9,7 @@ import re
 import unittest
 
 CI = pathlib.Path(__file__).resolve().parent.parent / ".gitlab-ci.yml"
-LIVE_TAGS = {"size-s-arm", "size-m-arm", "size-8-arm", "size-l-arm", "on-demand-arm"}
+LIVE_TAGS = {"arm", "size-s-arm", "size-m-arm", "size-8-arm", "size-l-arm", "on-demand-arm"}
 
 
 class RunnerTags(unittest.TestCase):
