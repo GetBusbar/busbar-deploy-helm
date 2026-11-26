@@ -1,5 +1,5 @@
 suite: startup probe covers the engine's first-start budget (200 + 105 x P seconds)
-templates: [deployment.yaml, statefulset.yaml]
+templates: [deployment.yaml, statefulset.yaml, configmap.yaml, secret.yaml]
 values: [../ci/default-values.yaml]
 tests:
   - it: renders a startupProbe on /livez whose budget covers the default of 7 planes (935 s)
