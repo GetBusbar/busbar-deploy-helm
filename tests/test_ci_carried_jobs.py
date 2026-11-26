@@ -2,7 +2,7 @@
 
 chart-install needs a real kubelet (kind needs privileged Docker), so it keeps the GCP-only
 size-s-arm tag. Once the GCP runners are paused it would sit pending forever, so it is
-`when: manual` + `allow_failure: true`. No automatic job may name a GCP-only tag.
+`when: manual` + `allow_failure: true`. Every job (carried ones too, so a manual click lands on hardware) names only a tag of the six-tag on-prem set.
 """
 import pathlib
 import re
@@ -36,10 +36,10 @@ class CarriedJobs(unittest.TestCase):
             before = text.split("\n" + name + ":")[0].rsplit("\n\n", 1)[-1]
             self.assertIn("rc.1", before, name)
 
-    def test_no_automatic_job_names_a_gcp_only_tag(self):
+    def test_every_job_tag_is_in_the_six_tag_set(self):
         for name, body in self.jobs.items():
             m = re.search(r"(?m)^  tags:\s*\[([^\]]*)\]", body)
-            if name in CARRIED or not m:
+            if not m:
                 continue
             for tag in (t.strip() for t in m.group(1).split(",")):
                 self.assertIn(tag, ON_PREM_TAGS, name)
