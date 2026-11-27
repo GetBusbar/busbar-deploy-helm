@@ -8,7 +8,7 @@ The official Helm chart repository for [busbar](https://getbusbar.com), a Rust L
 ## Usage
 
 ```console
-helm repo add busbar https://getbusbar.github.io/helm-charts
+helm repo add busbar https://getbusbar.github.io/busbar-deploy-helm
 helm repo update
 helm install my-busbar busbar/busbar -f my-values.yaml
 ```

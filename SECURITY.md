@@ -13,7 +13,7 @@ requests, or discussions.**
 Instead, report privately through either channel:
 
 - Email **security@getbusbar.com**, or
-- GitHub's [private vulnerability reporting](https://github.com/GetBusbar/helm-charts/security/advisories/new)
+- GitHub's [private vulnerability reporting](https://github.com/GetBusbar/busbar-deploy-helm/security/advisories/new)
   (the **Security** tab on the repository).
 
 The **security contact** for this project is the Busbar maintainer, **Matthew Jackson**, who owns
@@ -28,7 +28,7 @@ Please include:
 
 We aim to **acknowledge your report within 48 hours**, work with you on a fix, and
 coordinate disclosure timing. Confirmed vulnerabilities are published as
-[GitHub Security Advisories](https://github.com/GetBusbar/helm-charts/security/advisories),
+[GitHub Security Advisories](https://github.com/GetBusbar/busbar-deploy-helm/security/advisories),
 through which we request and issue **CVE** identifiers. We credit reporters who wish to be
 credited once a fix is released.
 
