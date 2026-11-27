@@ -19,13 +19,13 @@ chart-tests:
   tags: [arm]
   timeout: 15m
   # Job190857: full chart/Python suite peaked at 186Mi, with no memory events.
-  # Request256Mi gives 38% headroom; cap512Mi allows download/cache variation.
+  # Request and enforced cap are256Mi, giving 38% headroom over measured peak.
   # Retain peak/events telemetry so growth is investigated before raising the budget.
   variables:
     KUBERNETES_CPU_REQUEST: "500m"
     KUBERNETES_CPU_LIMIT: "1"
     KUBERNETES_MEMORY_REQUEST: "256Mi"
-    KUBERNETES_MEMORY_LIMIT: "512Mi"
+    KUBERNETES_MEMORY_LIMIT: "256Mi"
   after_script:
     - |
       for metric in memory.peak memory.events cpu.stat; do
