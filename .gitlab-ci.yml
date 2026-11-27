@@ -18,6 +18,22 @@ chart-tests:
   stage: test
   tags: [arm]
   timeout: 15m
+  # Job190857: full chart/Python suite peaked at 186Mi, with no memory events.
+  # Request256Mi gives 38% headroom; cap512Mi allows download/cache variation.
+  # Retain peak/events telemetry so growth is investigated before raising the budget.
+  variables:
+    KUBERNETES_CPU_REQUEST: "500m"
+    KUBERNETES_CPU_LIMIT: "1"
+    KUBERNETES_MEMORY_REQUEST: "256Mi"
+    KUBERNETES_MEMORY_LIMIT: "512Mi"
+  after_script:
+    - |
+      for metric in memory.peak memory.events cpu.stat; do
+        if [ -r "/sys/fs/cgroup/$metric" ]; then
+          printf 'chart-tests cgroup %s\n' "$metric"
+          cat "/sys/fs/cgroup/$metric"
+        fi
+      done
   script:
     - *tools
     # The release tarball (binary + plugin.yaml) unpacked straight into HELM_PLUGINS: no install
@@ -36,13 +52,17 @@ chart-tests:
 # `helm test`, which curls /healthz through the data Service. The admin-mtls fixture needs
 # cert-manager and is covered by chart-tests' render assertions only.
 # CARRIED TO rc.1: needs a real kubelet (kind needs a privileged Docker daemon, which no on-prem pool admits).
-# Manual + allow_failure so it never blocks or hangs a pipeline; a manual click runs it on the arm pool, where it
-# cannot pass until rc.1 gives it a scoped CI namespace + SA token (infra + 2A).
+# Commissioning only: start a web pipeline with RUN_CHART_INSTALL=true to expose the manual job.
+# Normal push/MR pipelines contain chart-tests only. This still needs privileged Docker on arm;
+# the current on-prem pool cannot supply it. Opting in does not waive that qualification prerequisite.
 chart-install:
   stage: test
   tags: [arm]
   when: manual
   allow_failure: true
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "web" && $RUN_CHART_INSTALL == "true"'
+    - when: never
   timeout: 40m
   script:
     - *tools

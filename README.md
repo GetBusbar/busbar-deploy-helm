@@ -63,6 +63,16 @@ and `python3 -m unittest discover -s tests` (the release scripts in `scripts/ci`
 configures [chart-testing](https://github.com/helm/chart-testing) lint and install runs against the
 `charts/busbar/ci/*-values.yaml` fixtures. Released charts are served from the `gh-pages` branch.
 
+GitLab push and merge-request pipelines run `chart-tests` (Helm template unit tests and
+Python checks). The build container requests 256 MiB and is capped at 512 MiB: the
+full suite measured a 186 MiB cgroup peak with no memory pressure events in job
+190857. CI retains peak/event telemetry for growth investigations. Real installation is a separate, outstanding qualification: start a web
+pipeline with `RUN_CHART_INSTALL=true`, then play `chart-install`. It creates a kind
+cluster and runs `helm install --wait` and `helm test` for the default, governance,
+and mutable fixtures. It requires privileged Docker on an arm runner; the current
+on-prem pool does not provide that, so a green ordinary pipeline does not prove a
+successful cluster installation. The admin-mtls fixture remains render-tested only.
+
 ## License
 
 [Apache-2.0](LICENSE) © Busbar, Inc.
