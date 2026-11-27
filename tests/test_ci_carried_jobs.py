@@ -8,7 +8,7 @@ import re
 import unittest
 
 CI = pathlib.Path(__file__).resolve().parent.parent / ".gitlab-ci.yml"
-ON_PREM_TAGS = {"arm", "x86", "arm-protected", "x86-protected", "macos-protected", "any"}
+ON_PREM_TAGS = {"native", "linux", "x86", "linux-protected", "x86-protected", "macos-protected"}
 CARRIED = {"chart-install"}
 
 
@@ -55,7 +55,7 @@ class CarriedJobs(unittest.TestCase):
             before = text.split("\n" + name + ":")[0].rsplit("\n\n", 1)[-1]
             self.assertIn("rc.1", before, name)
 
-    def test_every_job_tag_is_in_the_six_tag_set(self):
+    def test_every_job_tag_is_in_the_class_set(self):
         for name, body in self.jobs.items():
             m = re.search(r"(?m)^  tags:\s*\[([^\]]*)\]", body)
             if not m:
