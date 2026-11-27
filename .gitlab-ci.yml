@@ -6,23 +6,27 @@ stages: [test]
 # chart-tests only.
 .tools: &tools |
   set -eu
-  chart_tools="$(mktemp -d)"
+  # chart-tests runs on the Mac host (class native): darwin-arm64 tools in the job's build dir (removed after the job);
+  # chart-install in a Linux VM: linux-arm64.
+  case "$(uname -s)" in
+    Darwin) os=darwin; helm_sha=31513e1193da4eb4ae042eb5f98ef9aca7890cfa136f4707c8d4f70e2115bef6; chart_tools="$CI_BUILDS_DIR/chart-tools";;
+    *) os=linux; helm_sha=440cf7add0aee27ebc93fada965523c1dc2e0ab340d4348da2215737fc0d76ad; chart_tools="$(mktemp -d)";;
+  esac
+  mkdir -p "$chart_tools"
   fetch() { curl --fail --silent --show-error --location "$1" -o "$2"; }
-  fetch https://get.helm.sh/helm-v3.19.0-linux-arm64.tar.gz "$chart_tools/helm.tar.gz"
-  printf '%s  %s\n' 440cf7add0aee27ebc93fada965523c1dc2e0ab340d4348da2215737fc0d76ad "$chart_tools/helm.tar.gz" | sha256sum --check
-  tar --no-same-owner -xzf "$chart_tools/helm.tar.gz" -C "$chart_tools"
-  export PATH="$chart_tools/linux-arm64:$PATH"
+  fetch https://get.helm.sh/helm-v3.19.0-$os-arm64.tar.gz "$chart_tools/helm.tar.gz"
+  printf '%s  %s\n' "$helm_sha" "$chart_tools/helm.tar.gz" | shasum -a 256 -c -
+  tar -xzf "$chart_tools/helm.tar.gz" -C "$chart_tools"
+  export PATH="$chart_tools/$os-arm64:$PATH"
   export HELM_PLUGINS="$chart_tools/plugins"
 
 chart-tests:
   stage: test
-  tags: [arm]
+  tags: [native] # ordinary chart unit tests: class native (Mac host), run once
   timeout: 15m
   # Job190857: full chart/Python suite peaked at 186Mi, with no memory events.
   # Request and enforced cap are256Mi, giving 38% headroom over measured peak.
   # Retain peak/events telemetry so growth is investigated before raising the budget.
-  variables:
-    BUSBAR_JOB_SIZE: S
   after_script:
     - |
       for metric in memory.peak memory.events cpu.stat; do
@@ -36,10 +40,10 @@ chart-tests:
     # The release tarball (binary + plugin.yaml) unpacked straight into HELM_PLUGINS: no install
     # hook runs, and the bytes are checked against a pinned digest rather than a movable git tag.
     - |
-      fetch https://github.com/helm-unittest/helm-unittest/releases/download/v1.0.3/helm-unittest-linux-arm64-1.0.3.tgz "$chart_tools/unittest.tgz"
-      printf '%s  %s\n' 1e645d96b36582cd8b9fbd53240110267f14d80aa01137341251c60438bbe6b0 "$chart_tools/unittest.tgz" | sha256sum --check
+      fetch https://github.com/helm-unittest/helm-unittest/releases/download/v1.0.3/helm-unittest-macos-arm64-1.0.3.tgz "$chart_tools/unittest.tgz"
+      printf '%s  %s\n' 6a6b67b3f638f015e09c093b67c7609a07101b971a1a6d6a83d1a7f75861a4b2 "$chart_tools/unittest.tgz" | shasum -a 256 -c -
       mkdir -p "$HELM_PLUGINS/unittest"
-      tar --no-same-owner -xzf "$chart_tools/unittest.tgz" -C "$HELM_PLUGINS/unittest"
+      tar -xzf "$chart_tools/unittest.tgz" -C "$HELM_PLUGINS/unittest"
     - helm unittest charts/busbar
     - python3 -m unittest discover -s tests
 
@@ -54,7 +58,7 @@ chart-tests:
 # the current on-prem pool cannot supply it. Opting in does not waive that qualification prerequisite.
 chart-install:
   stage: test
-  tags: [arm]
+  tags: [linux] # kind needs Docker: a Linux VM
   when: manual
   allow_failure: true
   rules:
