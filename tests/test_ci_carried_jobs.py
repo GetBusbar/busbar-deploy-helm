@@ -1,8 +1,7 @@
-"""Jobs that cannot leave GCP are carried to rc.1 and must never block or hang a pipeline.
+"""Keep real install proof available only as explicit commissioning work.
 
-chart-install needs a real kubelet (kind needs privileged Docker), so it keeps the GCP-only
-size-s-arm tag. Once the GCP runners are paused it would sit pending forever, so it is
-`when: manual` + `allow_failure: true`. Every job (carried ones too, so a manual click lands on hardware) names only a tag of the six-tag on-prem set.
+Normal push and merge-request pipelines run chart-tests alone. A web pipeline must
+opt into chart-install; its real kind/install/health checks remain available.
 """
 import pathlib
 import re
@@ -29,6 +28,26 @@ class CarriedJobs(unittest.TestCase):
             body = self.jobs[name]
             self.assertRegex(body, r"(?m)^  when:\s*manual\s*$", name)
             self.assertRegex(body, r"(?m)^  allow_failure:\s*true\s*$", name)
+
+    def test_install_requires_explicit_web_commissioning(self):
+        body = self.jobs["chart-install"]
+        self.assertIn(
+            '    - if: \'$CI_PIPELINE_SOURCE == "web" && $RUN_CHART_INSTALL == "true"\'',
+            body,
+        )
+        self.assertRegex(body, r"(?m)^    - when: never\s*$")
+
+    def test_real_install_proof_remains(self):
+        body = self.jobs["chart-install"]
+        for command in (
+            'kind create cluster --name "$cluster" --wait 180s',
+            'for fixture in default governance mutable; do',
+            'helm install "$release" charts/busbar',
+            '--wait --timeout 6m',
+            'helm test "$release" --timeout 3m',
+            'helm uninstall "$release" --wait',
+        ):
+            self.assertIn(command, body)
 
     def test_carried_jobs_say_why_in_a_comment(self):
         text = CI.read_text()
