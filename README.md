@@ -76,3 +76,10 @@ successful cluster installation. The admin-mtls fixture remains render-tested on
 ## License
 
 [Apache-2.0](LICENSE) © Busbar, Inc.
+
+## Repository index
+
+`https://getbusbar.github.io/busbar-deploy-helm/index.yaml` is served by GitHub Pages from the `docs/` folder of branch `dev`
+(Settings > Pages > Build and deployment: Deploy from a branch, `dev`, `/docs`). Chart packages are GitHub release assets.
+At each chart release, download the released `busbar-<version>.tgz` files into a directory and run
+`scripts/ci/gen_index.sh <dir>`, then commit `docs/index.yaml`.
