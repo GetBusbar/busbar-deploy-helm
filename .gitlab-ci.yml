@@ -18,6 +18,21 @@ chart-tests:
   stage: test
   tags: [arm]
   timeout: 15m
+  # Exploratory budget: historical job188482 reserved 6.5Gi but its peak was not retained.
+  # Capture the complete cgroup peak below before treating this as measured sizing.
+  variables:
+    KUBERNETES_CPU_REQUEST: "500m"
+    KUBERNETES_CPU_LIMIT: "1"
+    KUBERNETES_MEMORY_REQUEST: "512Mi"
+    KUBERNETES_MEMORY_LIMIT: "512Mi"
+  after_script:
+    - |
+      for metric in memory.peak memory.events cpu.stat; do
+        if [ -r "/sys/fs/cgroup/$metric" ]; then
+          printf 'chart-tests cgroup %s\n' "$metric"
+          cat "/sys/fs/cgroup/$metric"
+        fi
+      done
   script:
     - *tools
     # The release tarball (binary + plugin.yaml) unpacked straight into HELM_PLUGINS: no install
