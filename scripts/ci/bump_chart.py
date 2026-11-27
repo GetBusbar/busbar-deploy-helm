@@ -29,9 +29,12 @@ def die(message):
 
 
 def number(digits, s):
+    # Explicit bound, same as CPython 3.11+ int-from-string limit (Xcode CLT python3 3.9 has none).
     try:
+        if len(digits) > 4300:
+            raise ValueError
         return int(digits)
-    except ValueError:  # beyond Python's int-from-string digit limit
+    except ValueError:
         die(f"not a semantic version (numeric part too long): {s[:40]!r}...")
 
 
