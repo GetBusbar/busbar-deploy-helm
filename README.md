@@ -64,7 +64,7 @@ configures [chart-testing](https://github.com/helm/chart-testing) lint and insta
 `charts/busbar/ci/*-values.yaml` fixtures. Released charts are served from the `gh-pages` branch.
 
 GitLab push and merge-request pipelines run `chart-tests` (Helm template unit tests and
-Python checks). The build container requests 256 MiB and is capped at 512 MiB: the
+Python checks). The build container requests 256 MiB and is capped at 256 MiB: the
 full suite measured a 186 MiB cgroup peak with no memory pressure events in job
 190857. CI retains peak/event telemetry for growth investigations. Real installation is a separate, outstanding qualification: start a web
 pipeline with `RUN_CHART_INSTALL=true`, then play `chart-install`. It creates a kind
