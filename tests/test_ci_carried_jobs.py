@@ -8,7 +8,7 @@ import re
 import unittest
 
 CI = pathlib.Path(__file__).resolve().parent.parent / ".gitlab-ci.yml"
-ON_PREM_TAGS = {"native", "linux", "x86", "linux-protected", "x86-protected", "macos-protected"}
+ON_PREM_TAGS = {"native", "linux", "x86", "native-protected", "linux-protected", "x86-protected", "macos-protected"}
 CARRIED = {"chart-install"}
 
 
