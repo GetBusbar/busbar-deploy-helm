@@ -2,6 +2,8 @@
 
 ## 0.4.0
 
+- **The packaged chart carries its LICENSE.** `helm package` includes `charts/busbar/LICENSE` (Apache-2.0), so the .tgz a user downloads states the terms the chart is distributed under. The chart holds no third-party code; the image it deploys carries the engine's NOTICE and THIRD-PARTY-LICENSES under /licenses.
+
 - **Config shapes 1.6 accepts.** 1.6 refuses a non-loopback data listener without TLS unless the operator accepts the plaintext in writing (BUSBAR-3172), and the chart does not write that acceptance by default. **BREAKING:** an install now needs one of `dataTLS.enabled=true` with `dataTLS.existingSecret`, or `dataTLS.acceptPlaintext=true` (renders `listen_insecure_transport`, reason in `dataTLS.plaintextReason`), or your own `config.listen_insecure_transport`; with none the render fails naming both values. README, values comments, help text and CI fixtures put `models` under `pools:` (a root `models:` is refused in 1.6).
 
 - **Auth chain in examples and fixtures.** busbar 1.6 refuses an empty `auth.chain` at boot; the README, values comments, empty-config help text and CI fixtures now use the explicit open relay `chain: [anonymous]` with `role_bindings.anonymous`. The chart itself never rendered a chain, so rendered output is unchanged.
