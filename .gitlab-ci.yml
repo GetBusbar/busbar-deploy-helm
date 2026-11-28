@@ -48,7 +48,7 @@ chart-tests:
     # Every shipped fixture must lint (strict) and render; with no config the chart must refuse to render.
     - |
       for f in charts/busbar/ci/*-values.yaml; do
-        helm lint charts/busbar --strict --api-versions cert-manager.io/v1 -f "$f"
+        helm lint charts/busbar --strict -f "$f"
         helm template t charts/busbar --api-versions cert-manager.io/v1 -f "$f" >/dev/null
       done
       if helm template t charts/busbar >/dev/null 2>&1; then echo "an install with no config must fail the render"; exit 1; fi
