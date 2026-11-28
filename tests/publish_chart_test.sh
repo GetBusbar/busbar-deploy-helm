@@ -17,7 +17,7 @@ has() { grep -Fq -- "$2" "$1"; }
 # t <name> <command...>: pass when the command succeeds.
 t() { name=$1; shift; if "$@"; then ok "$name"; else bad "$name"; fi; }
 
-job() { awk -v n="$1" '$0 ~ "^"n":" {on=1; next} on && /^[^ \t#]/ {exit} on {print}' "$ci"; }
+job() { awk -v n="$1" '$0 ~ "^"n":" {on=1; next} on && /^[^ \t]/ {exit} on {print}' "$ci"; }
 job_has() { job "$1" | grep -Fq -- "$2"; }
 job_lacks() { ! job "$1" | grep -Fq -- "$2"; }
 
