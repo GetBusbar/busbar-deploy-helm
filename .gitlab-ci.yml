@@ -53,6 +53,7 @@ chart-tests:
       done
       if helm template t charts/busbar >/dev/null 2>&1; then echo "an install with no config must fail the render"; exit 1; fi
     - python3 -m unittest discover -s tests
+    - sh tests/publish_chart_test.sh
 
 # Install the chart for real: a kind cluster on the runner's Docker daemon, the chart installed with
 # each shipped fixture (default stateless, governance StatefulSet, and the mutable admin-API config
