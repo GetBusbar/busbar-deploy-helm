@@ -9,7 +9,7 @@ import re
 import unittest
 
 CI = pathlib.Path(__file__).resolve().parent.parent / ".gitlab-ci.yml"
-LIVE_TAGS = {"native", "linux"}
+LIVE_TAGS = {"native", "linux", "native-protected"}
 
 
 class RunnerTags(unittest.TestCase):
