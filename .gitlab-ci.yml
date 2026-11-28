@@ -1,4 +1,4 @@
-stages: [test]
+stages: [test, publish]
 
 # Pinned tools, each checked against a SHA-256 pinned in this file (the publisher's posted digest
 # for that exact version, copied here so a compromised download origin cannot serve a matching
@@ -45,6 +45,13 @@ chart-tests:
       mkdir -p "$HELM_PLUGINS/unittest"
       tar -xzf "$chart_tools/unittest.tgz" -C "$HELM_PLUGINS/unittest"
     - helm unittest charts/busbar
+    # Every shipped fixture must lint (strict) and render; with no config the chart must refuse to render.
+    - |
+      for f in charts/busbar/ci/*-values.yaml; do
+        helm lint charts/busbar --strict -f "$f"
+        helm template t charts/busbar -f "$f" >/dev/null
+      done
+      if helm template t charts/busbar >/dev/null 2>&1; then echo "an install with no config must fail the render"; exit 1; fi
     - python3 -m unittest discover -s tests
 
 # Install the chart for real: a kind cluster on the runner's Docker daemon, the chart installed with
@@ -90,3 +97,21 @@ chart-install:
         helm test "$release" --timeout 3m || { kubectl logs "$release-busbar-test-connection" || true; exit 1; }
         helm uninstall "$release" --wait
       done
+
+# The chart release: a protected chart-vX.Y.Z tag (final-only; the tagged commit must be on main) packages
+# the chart and commits busbar-<version>.tgz plus the merged docs/index.yaml to dev, which the existing
+# push mirror carries to GitHub, where Pages serves docs/. scripts/ci/publish_chart.sh refuses on its own
+# anything this rule would let through (unprotected ref, tag not matching Chart.yaml, commit off main,
+# a version already published). Normal push and MR pipelines never contain this job.
+chart-publish:
+  stage: publish
+  tags: [native-protected]
+  variables:
+    GIT_DEPTH: "0"
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "push" && $CI_COMMIT_REF_PROTECTED == "true" && $CI_COMMIT_TAG =~ /^chart-v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$/'
+    - when: never
+  timeout: 15m
+  script:
+    - *tools
+    - sh scripts/ci/publish_chart.sh
