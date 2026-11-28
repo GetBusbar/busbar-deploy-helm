@@ -61,9 +61,9 @@ Charts live under `charts/`. Test a change with `helm unittest charts/busbar` (t
 [helm-unittest](https://github.com/helm-unittest/helm-unittest) suites in `charts/busbar/tests`)
 and `python3 -m unittest discover -s tests` (the release scripts in `scripts/ci`). `ct.yaml`
 configures [chart-testing](https://github.com/helm/chart-testing) lint and install runs against the
-`charts/busbar/ci/*-values.yaml` fixtures. Released charts are served from the `gh-pages` branch.
+`charts/busbar/ci/*-values.yaml` fixtures.
 
-GitLab push and merge-request pipelines run `chart-tests` (Helm template unit tests and
+GitLab push and merge-request pipelines run `chart-tests` (`helm lint --strict` and `helm template` over every `ci/*-values.yaml` fixture, the Helm template unit tests and
 Python checks). The build container requests 256 MiB and is capped at 256 MiB: the
 full suite measured a 186 MiB cgroup peak with no memory pressure events in job
 190857. CI retains peak/event telemetry for growth investigations. Real installation is a separate, outstanding qualification: start a web
@@ -77,9 +77,18 @@ successful cluster installation. The admin-mtls fixture remains render-tested on
 
 [Apache-2.0](LICENSE) © Busbar, Inc.
 
-## Repository index
+## Repository index and releasing a chart
 
-`https://getbusbar.github.io/busbar-deploy-helm/index.yaml` is served by GitHub Pages from the `docs/` folder of branch `dev`
-(Settings > Pages > Build and deployment: Deploy from a branch, `dev`, `/docs`). Chart packages are GitHub release assets.
-At each chart release, download the released `busbar-<version>.tgz` files into a directory and run
-`scripts/ci/gen_index.sh <dir>`, then commit `docs/index.yaml`.
+`https://getbusbar.github.io/busbar-deploy-helm/index.yaml` is served by GitHub Pages from the `docs/` folder of
+branch `dev` on the GitHub mirror (Settings > Pages > Deploy from a branch, `dev`, `/docs`). GitHub is never a
+source: the GitLab push mirror carries `dev` there.
+
+Charts up to 0.2.10 are GitHub release assets (the index entries keep their URLs; `scripts/ci/gen_index.sh`
+built them). From 0.4.0 the package itself lives in `docs/` next to the index, so a release is one commit.
+
+To release: bump `version` and `appVersion` in `charts/busbar/Chart.yaml`, merge to `main` through the
+usual dev, qa, main promotion, then push the **protected** tag `chart-vX.Y.Z` (X.Y.Z equal to the chart
+`version`) on a commit that is on `main`. The `chart-publish` job (`scripts/ci/publish_chart.sh`) packages
+the chart, merges its entry into `docs/index.yaml` and commits both to `dev`. It refuses an unprotected
+ref, a tag that disagrees with `Chart.yaml`, a commit that is not on `main`, and a version that is already
+published. Chart releases are final-only: no `-rc` chart tags.
