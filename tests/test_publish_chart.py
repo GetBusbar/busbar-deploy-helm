@@ -19,7 +19,7 @@ VERSION = re.search(r"(?m)^version:\s*(\S+)", (ROOT / "charts/busbar/Chart.yaml"
 
 
 def job(name):
-    m = re.search(r"(?ms)^" + re.escape(name) + r":\s*\n((?:[ \t]+.*\n|[ \t]*\n)+)", CI)
+    m = re.search(r"(?m)^" + re.escape(name) + r":\s*\n((?:[ \t]+.*\n|[ \t]*\n)+)", CI)
     return m.group(1) if m else ""
 
 
@@ -113,13 +113,13 @@ class EndToEnd(unittest.TestCase):
 
     def dev_file(self, path):
         return subprocess.run(["git", "-C", str(self.remote), "show", f"dev:{path}"], capture_output=True,
-                              text=True, env=self.env)
+                              env=self.env)
 
     def test_publishes_package_and_merged_index_to_dev_only(self):
         r = self.publish()
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertEqual(self.dev_file(f"docs/busbar-{VERSION}.tgz").returncode, 0)
-        index = self.dev_file("docs/index.yaml").stdout
+        index = self.dev_file("docs/index.yaml").stdout.decode()
         self.assertIn(f"https://getbusbar.github.io/busbar-deploy-helm/busbar-{VERSION}.tgz", index)
         self.assertIn("version: 0.2.10", index)  # earlier releases are kept
         main_tree = subprocess.run(["git", "-C", str(self.remote), "ls-tree", "-r", "--name-only", "main"],
