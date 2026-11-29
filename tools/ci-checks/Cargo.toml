@@ -1,0 +1,12 @@
+[package]
+name = "ci-checks"
+version = "0.1.0"
+edition = "2021"
+publish = false
+description = "Release helper (bump-chart) and CI configuration checks for the busbar Helm chart repo"
+
+[[bin]]
+name = "bump-chart"
+path = "src/main.rs"
+
+[dependencies]
