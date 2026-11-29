@@ -11,3 +11,7 @@ charts/**/Chart.lock
 *.swp
 .idea/
 .vscode/
+
+# Rust CI checks
+tools/ci-checks/target/
+.cargo-home/

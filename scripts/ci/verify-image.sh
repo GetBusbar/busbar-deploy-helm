@@ -5,7 +5,7 @@
 # WHY THIS EXISTS. A busbar release object and its container image are published separately, so
 # there is a window in which the release exists and the image does not. A chart bumped to that
 # appVersion inside the window falls back (`tag: ""`) to an image that is not there, and every user
-# who installs it gets ImagePullBackOff. Run this before bump_chart.py: no image, no bump, the chart
+# who installs it gets ImagePullBackOff. Run this before bump-chart: no image, no bump, the chart
 # stays where it was, and the next release run retries.
 #
 # Reads the OCI Distribution API directly (the same bytes `docker pull` reads), never Docker Hub's

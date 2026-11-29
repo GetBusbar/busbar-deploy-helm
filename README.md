@@ -59,7 +59,7 @@ store plugin no longer loads) that you mount yourself; naming any other module w
 
 Charts live under `charts/`. Test a change with `helm unittest charts/busbar` (the
 [helm-unittest](https://github.com/helm-unittest/helm-unittest) suites in `charts/busbar/tests`)
-and `python3 -m unittest discover -s tests` (the release scripts in `scripts/ci`). `ct.yaml`
+and `cargo test --manifest-path tools/ci-checks/Cargo.toml` (the `bump-chart` release helper and the CI-configuration checks). `ct.yaml`
 configures [chart-testing](https://github.com/helm/chart-testing) lint and install runs against the
 `charts/busbar/ci/*-values.yaml` fixtures.
 
