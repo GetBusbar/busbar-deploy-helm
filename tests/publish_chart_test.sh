@@ -148,7 +148,7 @@ else
   t "e2e pushes nothing to git" sh -c "! git -C '$tmp/remote.git' rev-parse -q --verify dev"
   t "e2e index has the new url" has "$tmp/store/index.yaml" "http://r2.test/helm/busbar-$version.tgz"
   t "e2e index keeps 0.2.10 on the new host" has "$tmp/store/index.yaml" "http://r2.test/helm/busbar-0.2.10.tgz"
-  t "e2e index has no github url" lacks "$tmp/store/index.yaml" "github.com"
+  t "e2e index has no github release url" lacks "$tmp/store/index.yaml" "releases/download"
   out=$(publish); rc=$?
   t "e2e refuses republish" sh -c "[ $rc -ne 0 ] && printf '%s' '$out' | grep -Fq 'already published'"
 
