@@ -1,13 +1,18 @@
 #!/bin/sh
-# Publishes the chart to the Helm repository served by GitHub Pages
-# (https://getbusbar.github.io/busbar-deploy-helm, source: branch dev, folder /docs of the GitHub mirror).
+# Publishes the chart to the Helm repository served from the Busbar downloads bucket at
+# https://getbusbar.com/helm (index: /helm/index.yaml, charts: /helm/busbar-<version>.tgz).
 #
 # Runs only for a protected tag chart-vX.Y.Z whose commit is on main and whose version is the one in
-# charts/busbar/Chart.yaml. It packages the chart, merges the new entry into docs/index.yaml (earlier
-# releases stay as they are) and commits busbar-<version>.tgz + the index to dev. Nothing is pushed to
-# GitHub from here: the existing GitLab push mirror carries dev there. A version is published once.
+# charts/busbar/Chart.yaml. It packages the chart, merges the new entry into the served index (earlier
+# releases stay as they are) and uploads busbar-<version>.tgz, then the index, through the site Worker's
+# keyless /download-upload/helm/ route, authorised by the job's GitLab id_token (BUSBAR_DL_TOKEN, audience
+# https://getbusbar.com/download; no R2 key, no stored secret). A version is published once.
 #
-# Needs: helm on PATH; in CI, CI_JOB_TOKEN for the push to the origin remote.
+# The first publish also backfills the charts GitHub Pages used to serve (docs/index.yaml, up to 0.2.10, GitHub
+# release assets): each is fetched from its release URL, checked against the index digest, uploaded once, and its
+# index entry is rewritten to the R2 URL, so the new repository carries every release.
+#
+# Needs: helm, curl and git on PATH; BUSBAR_DL_TOKEN. HELM_REPO_URL / HELM_UPLOAD_URL / CURL exist for the tests.
 set -eu
 
 fail() { echo "publish_chart: $*" >&2; exit 1; }
@@ -32,30 +37,64 @@ if [ -n "${CI_JOB_TOKEN:-}" ]; then
   auth=$(printf 'gitlab-ci-token:%s' "$CI_JOB_TOKEN" | base64 | tr -d '\n')
   export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=http.extraHeader GIT_CONFIG_VALUE_0="Authorization: Basic $auth"
 fi
-
-export GIT_AUTHOR_NAME=${GIT_AUTHOR_NAME:-"busbar chart publisher"} GIT_AUTHOR_EMAIL=${GIT_AUTHOR_EMAIL:-support@getbusbar.com}
-export GIT_COMMITTER_NAME=${GIT_COMMITTER_NAME:-$GIT_AUTHOR_NAME} GIT_COMMITTER_EMAIL=${GIT_COMMITTER_EMAIL:-$GIT_AUTHOR_EMAIL}
-git -C "$root" fetch --quiet "$remote" "+refs/heads/main:refs/remotes/$remote/main" "+refs/heads/dev:refs/remotes/$remote/dev"
+git -C "$root" fetch --quiet "$remote" "+refs/heads/main:refs/remotes/$remote/main"
 git -C "$root" merge-base --is-ancestor HEAD "refs/remotes/$remote/main" \
   || fail "refusing: the tagged commit is not on main (charts are published from final, main-reachable tags only)"
 
+[ -n "${BUSBAR_DL_TOKEN:-}" ] || fail "refusing: no BUSBAR_DL_TOKEN (the job needs id_tokens BUSBAR_DL_TOKEN, audience https://getbusbar.com/download)"
+base=${HELM_REPO_URL:-https://getbusbar.com/helm}
+upload=${HELM_UPLOAD_URL:-https://getbusbar.com/download-upload/helm}
+curl=${CURL:-curl}
+
 out=$(mktemp -d)
-cleanup() { git -C "$root" worktree remove --force "$out/dev" >/dev/null 2>&1 || true; rm -rf "$out"; }
-trap cleanup EXIT
+trap 'rm -rf "$out"' EXIT
+# The bearer token goes in a header file, never in argv.
+printf 'Authorization: Bearer %s\n' "$BUSBAR_DL_TOKEN" > "$out/auth"
+chmod 600 "$out/auth"
+
+# put <name> <file>: one write-once PUT with its sha256 (R2 checks the body against it).
+put() {
+  sum=$(shasum -a 256 "$2" | cut -d' ' -f1)
+  "$curl" --fail --silent --show-error -X PUT -H "@$out/auth" -H "x-busbar-sha256: $sum" \
+    -H 'content-type: application/octet-stream' --data-binary "@$2" "$upload/$1" >/dev/null \
+    || fail "upload of $1 failed"
+}
+# status <url>: the HTTP status of a GET (000 when unreachable).
+status() { "$curl" --silent --output /dev/null --write-out '%{http_code}' --location "$1" 2>/dev/null || true; }
+
 helm package "$root/charts/busbar" --destination "$out" >/dev/null
 [ -f "$out/busbar-$version.tgz" ] || fail "helm package did not produce busbar-$version.tgz"
 
-# Publish onto dev's current docs/ (not the tag's copy), as a fast-forward commit from a separate worktree.
-git -C "$root" worktree add --quiet --detach "$out/dev" "refs/remotes/$remote/dev"
-site="$out/dev/docs"
-if [ -e "$site/busbar-$version.tgz" ] || grep -Eq "^[[:space:]]+version:[[:space:]]+\"?$version\"?\$" "$site/index.yaml"; then
+[ "$(status "$base/busbar-$version.tgz")" != "200" ] || fail "refusing: chart $version is already published"
+
+mkdir "$out/pkg" "$out/old"
+code=$("$curl" --silent --output "$out/old/index.yaml" --write-out '%{http_code}' --location "$base/index.yaml" 2>/dev/null || true)
+case "$code" in
+  200) ;;
+  404)
+    # First publish: backfill the GitHub-hosted charts (digest-checked) and carry their entries over.
+    rm -f "$out/old/index.yaml"
+    awk '/^[[:space:]]+digest:/ {d=$2} /^[[:space:]]+- https:\/\/github.com\// {print d, $2}' "$root/docs/index.yaml" > "$out/backfill"
+    [ -s "$out/backfill" ] || fail "no charts to backfill in docs/index.yaml"
+    while read -r digest url; do
+      name=${url##*/}
+      [ "$(status "$base/$name")" != "200" ] || continue # already uploaded by an interrupted run
+      "$curl" --fail --silent --show-error --location -o "$out/old/$name" "$url" || fail "backfill: cannot fetch $url"
+      [ "$(shasum -a 256 "$out/old/$name" | cut -d' ' -f1)" = "$digest" ] || fail "backfill: $name does not match its index digest"
+      put "$name" "$out/old/$name"
+    done < "$out/backfill"
+    sed -E "s#^([[:space:]]+- )https://github.com/GetBusbar/busbar-deploy-helm/releases/download/[^/]+/(busbar-[^/ ]+\.tgz)\$#\1$base/\2#" \
+      "$root/docs/index.yaml" > "$out/old/index.yaml"
+    ;;
+  *) fail "cannot read $base/index.yaml (HTTP $code)" ;;
+esac
+if grep -Eq "^[[:space:]]+version:[[:space:]]+\"?$version\"?\$" "$out/old/index.yaml"; then
   fail "refusing: chart $version is already published"
 fi
-mkdir "$out/pkg"
+
 mv "$out/busbar-$version.tgz" "$out/pkg/"
-helm repo index "$out/pkg" --url https://getbusbar.github.io/busbar-deploy-helm --merge "$site/index.yaml"
-cp "$out/pkg/busbar-$version.tgz" "$out/pkg/index.yaml" "$site/"
-git -C "$out/dev" add docs/index.yaml "docs/busbar-$version.tgz"
-git -C "$out/dev" commit --quiet -m "Publish chart busbar $version"
-git -C "$out/dev" push --quiet "$remote" HEAD:dev
-echo "published busbar chart $version to dev docs/"
+helm repo index "$out/pkg" --url "$base" --merge "$out/old/index.yaml"
+# The chart first, then the index that points at it.
+put "busbar-$version.tgz" "$out/pkg/busbar-$version.tgz"
+put index.yaml "$out/pkg/index.yaml"
+echo "published busbar chart $version to $base"
