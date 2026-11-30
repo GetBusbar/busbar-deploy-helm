@@ -34,6 +34,18 @@ t "publish: runs the script"     job_has chart-publish "scripts/ci/publish_chart
 t "chart-tests does not publish"   job_lacks chart-tests publish_chart.sh
 t "chart-install does not publish" job_lacks chart-install publish_chart.sh
 
+# --- tool dir: per job, never a path shared across jobs (the protected publish job must not run a binary
+# an unprotected branch job wrote)
+lacks() { ! has "$@"; }
+t "tools: no shared builds-dir path"  lacks "$ci" 'CI_BUILDS_DIR/chart-tools'
+t "tools: per-job mktemp dir"         has "$ci" 'mktemp -d "${TMPDIR:-/tmp}/chart-tools.$CI_JOB_ID.XXXXXX"'
+t "tools_cleanup removes the job dir"  has "$ci" "tools_cleanup 'rm -rf \"\${TMPDIR:-/tmp}\"/chart-tools.\$CI_JOB_ID.*'"
+t "chart-tests removes tool dir"      job_has chart-tests '- *tools_cleanup'
+t "chart-publish removes tool dir"    job_has chart-publish '- *tools_cleanup'
+t "chart-install removes tool dir"    job_has chart-install '- *tools_cleanup'
+# no-config must fail for the specific reason (the config-required guard), not any failure
+t "no-config check asserts the message" job_has chart-tests 'is REQUIRED and is empty'
+
 # --- refusals: run the script with a controlled environment, expect failure and a message
 refuses() { # <expected stderr text> VAR=val...
   want=$1; shift
