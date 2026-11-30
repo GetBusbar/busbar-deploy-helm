@@ -1,3 +1,6 @@
+default:
+  timeout: 3h # GitLab counts the dispatcher queue plus the run; the 15-minute run budget is enforced by the dispatcher (W-DISPATCH), not here
+
 stages: [test, publish]
 
 # A branch with an open MR gets the MR pipeline only (no duplicate branch pipeline). dev, branches without an MR,
@@ -20,7 +23,7 @@ variables:
 chart-tests:
   stage: test
   tags: ["native${BUSBAR_POOL_SUFFIX}"] # ordinary chart unit tests: class native (Mac host), run once
-  timeout: 15m
+  timeout: 3h
   rules:
     - when: on_success
   variables:
@@ -65,7 +68,7 @@ chart-install:
   rules:
     - if: '$CI_PIPELINE_SOURCE == "web" && $RUN_CHART_INSTALL == "true"'
     - when: never
-  timeout: 40m
+  timeout: 3h
   after_script:
     - *tools_cleanup
   script:
@@ -84,7 +87,7 @@ chart-publish:
   rules:
     - if: '$CI_PIPELINE_SOURCE == "push" && $CI_COMMIT_REF_PROTECTED == "true" && $CI_COMMIT_TAG =~ /^chart-v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$/'
     - when: never
-  timeout: 15m
+  timeout: 3h
   # Two chart tags pushed close together publish one at a time instead of racing on the index.
   resource_group: chart-publish
   after_script:
