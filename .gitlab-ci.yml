@@ -1,87 +1,55 @@
 stages: [test, publish]
 
+# A branch with an open MR gets the MR pipeline only (no duplicate branch pipeline). dev, branches without an MR,
+# tags, web and API pipelines run as before.
+workflow:
+  rules:
+    - if: '$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH'
+    - if: '$CI_OPEN_MERGE_REQUESTS && $CI_PIPELINE_SOURCE == "push"'
+      when: never
+    - when: always
+
 variables:
   BUSBAR_POOL_SUFFIX: ""   # default for MRs and before the protected group variable exists; the protected group variable (infra gitlab/ pool_suffix.tf) overrides it on protected refs
 
-# Pinned tools, each checked against a SHA-256 pinned in this file (the publisher's posted digest
-# for that exact version, copied here so a compromised download origin cannot serve a matching
-# checksum). helm lands on PATH from $chart_tools; the helm-unittest plugin is installed by
-# chart-tests only.
-.tools: &tools |
-  set -eu
-  # chart-tests runs on the Mac host (class native): darwin-arm64 tools in a per-job mktemp dir (removed by after_script);
-  # chart-install in a Linux VM: linux-arm64.
-  case "$(uname -s)" in
-    Darwin) os=darwin; helm_sha=31513e1193da4eb4ae042eb5f98ef9aca7890cfa136f4707c8d4f70e2115bef6;;
-    *) os=linux; helm_sha=440cf7add0aee27ebc93fada965523c1dc2e0ab340d4348da2215737fc0d76ad;;
-  esac
-  # Per-job dir: never a path another job (e.g. an unprotected branch job on the same host) wrote.
-  chart_tools="$(mktemp -d "${TMPDIR:-/tmp}/chart-tools.$CI_JOB_ID.XXXXXX")"
-  fetch() { curl --fail --silent --show-error --location "$1" -o "$2"; }
-  fetch https://get.helm.sh/helm-v3.19.0-$os-arm64.tar.gz "$chart_tools/helm.tar.gz"
-  printf '%s  %s\n' "$helm_sha" "$chart_tools/helm.tar.gz" | shasum -a 256 -c -
-  tar -xzf "$chart_tools/helm.tar.gz" -C "$chart_tools"
-  export PATH="$chart_tools/$os-arm64:$PATH"
-  export HELM_PLUGINS="$chart_tools/plugins"
-
-# after_script runs in a fresh shell: remove this job's tool dir by its job-id-scoped name.
+# Pinned tools: scripts/ci/tools.sh (sourced) puts sha256-pinned helm on PATH from a per-job mktemp dir and defines
+# fetch_verified and install_unittest. after_script runs in a fresh shell: remove this job's tool dir by its
+# job-id-scoped name.
 .tools_cleanup: &tools_cleanup 'rm -rf "${TMPDIR:-/tmp}"/chart-tools.$CI_JOB_ID.*'
 
 chart-tests:
   stage: test
   tags: ["native${BUSBAR_POOL_SUFFIX}"] # ordinary chart unit tests: class native (Mac host), run once
   timeout: 15m
+  rules:
+    - when: on_success
   variables:
     BUSBAR_JOB_SIZE: S
     RUSTC_WRAPPER: ""
     RUSTUP_TOOLCHAIN: "1.98.0" # the host has rustup; the toolchain is installed per job
     CARGO_HOME: $CI_PROJECT_DIR/.cargo-home
-  # Job190857: full chart suite peaked at 186Mi, with no memory events.
-  # Request and enforced cap are256Mi, giving 38% headroom over measured peak.
-  # Retain peak/events telemetry so growth is investigated before raising the budget.
   after_script:
-    - |
-      for metric in memory.peak memory.events cpu.stat; do
-        if [ -r "/sys/fs/cgroup/$metric" ]; then
-          printf 'chart-tests cgroup %s\n' "$metric"
-          cat "/sys/fs/cgroup/$metric"
-        fi
-      done
     - *tools_cleanup
   script:
     - |   # protected-ref pipelines must take protected runners: a literal unprotected class tag (native, linux, x86) in this CI YAML is refused
       bad=$(awk '/^[[:space:]]*tags:[[:space:]]*\[(native|linux|x86)([^-[:alnum:]_]|$)/ {print FILENAME":"FNR": "$0}' .gitlab-ci.yml)
       if [ -n "$bad" ]; then echo "FAIL: protected-ref pipelines would run these on an unprotected runner (write the tag with the BUSBAR_POOL_SUFFIX suffix):"; echo "$bad"; exit 1; fi
       grep -q '^  BUSBAR_POOL_SUFFIX: ""' .gitlab-ci.yml || { echo 'FAIL: .gitlab-ci.yml does not declare the default BUSBAR_POOL_SUFFIX: "" under variables:'; exit 1; }
-    - *tools
-    # The release tarball (binary + plugin.yaml) unpacked straight into HELM_PLUGINS: no install
-    # hook runs, and the bytes are checked against a pinned digest rather than a movable git tag.
-    - |
-      fetch https://github.com/helm-unittest/helm-unittest/releases/download/v1.0.3/helm-unittest-macos-arm64-1.0.3.tgz "$chart_tools/unittest.tgz"
-      printf '%s  %s\n' 6a6b67b3f638f015e09c093b67c7609a07101b971a1a6d6a83d1a7f75861a4b2 "$chart_tools/unittest.tgz" | shasum -a 256 -c -
-      mkdir -p "$HELM_PLUGINS/unittest"
-      tar -xzf "$chart_tools/unittest.tgz" -C "$HELM_PLUGINS/unittest"
+    - . scripts/ci/tools.sh
+    - install_unittest
     - helm unittest charts/busbar
-    # Every shipped fixture must lint (strict) and render; with no config the chart must refuse to render.
-    - |
-      for f in charts/busbar/ci/*-values.yaml; do
-        helm lint charts/busbar --strict -f "$f"
-        helm template t charts/busbar --api-versions cert-manager.io/v1 -f "$f" >/dev/null
-      done
-      # dataTLS.acceptPlaintext gets past the plaintext-listener guard so the config-required guard is what fires.
-      if err=$(helm template t charts/busbar --set dataTLS.acceptPlaintext=true 2>&1 >/dev/null); then echo "an install with no config must fail the render"; exit 1; fi
-      printf '%s' "$err" | grep -Fq 'is REQUIRED and is empty' || { echo "no-config render failed for the wrong reason:"; printf '%s\n' "$err"; exit 1; }
+    - sh scripts/ci/chart_lint.sh
     - sh tests/publish_chart_test.sh
     # bump-chart and the CI-config checks (tools/ci-checks): std-only Rust, no dependencies to fetch.
     - rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal --component rustfmt
     - cargo fmt --manifest-path tools/ci-checks/Cargo.toml --check
     - cargo test --locked --manifest-path tools/ci-checks/Cargo.toml
 
-# Install the chart for real: a kind cluster on the runner's Docker daemon, the chart installed with
-# each shipped fixture (default stateless, governance StatefulSet, and the mutable admin-API config
-# mode), `--wait` until the engine pod is Ready (its readinessProbe is GET /healthz) and then
-# `helm test`, which curls /healthz through the data Service. The admin-mtls fixture needs
-# cert-manager and is covered by chart-tests' render assertions only.
+# Install the chart for real (scripts/ci/chart_install.sh): a kind cluster on the runner's Docker daemon, the chart
+# installed with each shipped fixture (default stateless, governance StatefulSet, and the mutable admin-API config
+# mode), `--wait` until the engine pod is Ready (its readinessProbe is GET /healthz) and then `helm test`, which
+# curls /healthz through the data Service. The admin-mtls fixture needs cert-manager and is covered by chart-tests'
+# render assertions only.
 # CARRIED TO rc.1: needs a real kubelet (kind needs a privileged Docker daemon, which no on-prem pool admits).
 # Commissioning only: start a web pipeline with RUN_CHART_INSTALL=true to expose the manual job.
 # Normal push/MR pipelines contain chart-tests only. This still needs privileged Docker on arm;
@@ -98,30 +66,7 @@ chart-install:
   after_script:
     - *tools_cleanup
   script:
-    - *tools
-    - |
-      fetch https://github.com/kubernetes-sigs/kind/releases/download/v0.30.0/kind-linux-arm64 "$chart_tools/kind"
-      printf '%s  %s\n' 7ea2de9d2d190022ed4a8a4e3ac0636c8a455e460b9a13ccf19f15d07f4f00eb "$chart_tools/kind" | sha256sum --check
-      fetch https://dl.k8s.io/release/v1.34.1/bin/linux/arm64/kubectl "$chart_tools/kubectl"
-      printf '%s  %s\n' 420e6110e3ba7ee5a3927b5af868d18df17aae36b720529ffa4e9e945aa95450 "$chart_tools/kubectl" | sha256sum --check
-      chmod +x "$chart_tools/kind" "$chart_tools/kubectl"
-      export PATH="$chart_tools:$PATH"
-      cluster="chart-install-$CI_JOB_ID"
-      cleanup() { kind delete cluster --name "$cluster" >/dev/null 2>&1 || true; rm -r "$chart_tools"; }
-      trap cleanup EXIT
-      kind create cluster --name "$cluster" --wait 180s
-      for fixture in default governance mutable; do
-        release="t-$fixture"
-        echo "== install $fixture"
-        if ! helm install "$release" charts/busbar -f "charts/busbar/ci/$fixture-values.yaml" --wait --timeout 6m; then
-          kubectl get pods -o wide || true
-          kubectl describe pods || true
-          kubectl logs -l "app.kubernetes.io/instance=$release" --tail=100 --all-containers || true
-          exit 1
-        fi
-        helm test "$release" --timeout 3m || { kubectl logs "$release-busbar-test-connection" || true; exit 1; }
-        helm uninstall "$release" --wait
-      done
+    - sh scripts/ci/chart_install.sh
 
 # The chart release: a protected chart-vX.Y.Z tag (final-only; the tagged commit must be on main) packages
 # the chart and commits busbar-<version>.tgz plus the merged docs/index.yaml to dev, which the existing
@@ -137,8 +82,10 @@ chart-publish:
     - if: '$CI_PIPELINE_SOURCE == "push" && $CI_COMMIT_REF_PROTECTED == "true" && $CI_COMMIT_TAG =~ /^chart-v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$/'
     - when: never
   timeout: 15m
+  # Two chart tags pushed close together publish one at a time instead of racing on the index.
+  resource_group: chart-publish
   after_script:
     - *tools_cleanup
   script:
-    - *tools
+    - . scripts/ci/tools.sh
     - sh scripts/ci/publish_chart.sh

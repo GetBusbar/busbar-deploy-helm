@@ -203,14 +203,14 @@ fn downloaded_tools_are_arm64_builds() {
     }
 }
 
-/// A branch with an open MR gets the MR pipeline only; a branch without one still gets a push pipeline; tag, web and
-/// API pipelines keep running. chart-tests carries rules so it runs in the MR pipeline too.
+/// A branch with an open MR gets the MR pipeline only; dev, a branch without one, tag, web and API pipelines keep
+/// running. chart-tests carries rules so it runs in the MR pipeline too.
 #[test]
 fn workflow_runs_mr_pipelines_without_branch_duplicates() {
     let text = ci_text();
     assert!(
         text.contains(
-            "workflow:\n  rules:\n    - if: '$CI_OPEN_MERGE_REQUESTS && $CI_PIPELINE_SOURCE == \"push\"'\n      when: never\n    - when: always\n"
+            "workflow:\n  rules:\n    - if: '$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH'\n    - if: '$CI_OPEN_MERGE_REQUESTS && $CI_PIPELINE_SOURCE == \"push\"'\n      when: never\n    - when: always\n"
         ),
         "workflow:rules must drop push pipelines on branches with an open MR and keep every other source"
     );
