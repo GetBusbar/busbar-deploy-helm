@@ -74,7 +74,7 @@ case "$code" in
   404)
     # First publish: backfill the GitHub-hosted charts (digest-checked) and carry their entries over.
     rm -f "$out/old/index.yaml"
-    awk '/^[[:space:]]+digest:/ {d=$2} /^[[:space:]]+- https:\/\/github.com\// {print d, $2}' "$root/docs/index.yaml" > "$out/backfill"
+    awk '/^[[:space:]]+digest:/ {d=$2} /^[[:space:]]+version:/ {v=$2; gsub(/"/, "", v); print d, "https://github.com/GetBusbar/busbar-deploy-helm/releases/download/busbar-" v "/busbar-" v ".tgz"}' "$root/docs/index.yaml" > "$out/backfill"
     [ -s "$out/backfill" ] || fail "no charts to backfill in docs/index.yaml"
     while read -r digest url; do
       name=${url##*/}
@@ -83,7 +83,7 @@ case "$code" in
       [ "$(shasum -a 256 "$out/old/$name" | cut -d' ' -f1)" = "$digest" ] || fail "backfill: $name does not match its index digest"
       put "$name" "$out/old/$name"
     done < "$out/backfill"
-    sed -E "s#^([[:space:]]+- )https://github.com/GetBusbar/busbar-deploy-helm/releases/download/[^/]+/(busbar-[^/ ]+\.tgz)\$#\1$base/\2#" \
+    sed "s#https://getbusbar.com/helm/#$base/#g" "$root/docs/index.yaml" > "$out/old/index.yaml"
       "$root/docs/index.yaml" > "$out/old/index.yaml"
     ;;
   *) fail "cannot read $base/index.yaml (HTTP $code)" ;;

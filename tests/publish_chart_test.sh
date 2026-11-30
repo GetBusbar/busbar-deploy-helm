@@ -61,6 +61,12 @@ for tag in v1.6.0 "chart-v0$version" "chart-v$version-rc.1" chart-v1.2; do
 done
 t "refuses tag != Chart.yaml" refuses "Chart.yaml" CI_COMMIT_TAG=chart-v9.9.9 CI_COMMIT_REF_PROTECTED=true
 
+# --- transition: the old GitHub Pages URL still answers (docs/ on dev), pointing at the new repository
+t "docs index: no chart url on GitHub releases"  lacks "$root/docs/index.yaml" "releases/download"
+t "docs index: has the charts"                  has "$root/docs/index.yaml" "https://getbusbar.com/helm/busbar-0.2.10.tgz"
+t "docs redirect page: meta refresh"            has "$root/docs/index.html" 'http-equiv="refresh" content="0; url=https://getbusbar.com/helm/"'
+t "docs redirect page: link and canonical"      has "$root/docs/index.html" 'rel="canonical" href="https://getbusbar.com/helm/"'
+
 # --- end to end against a stub curl standing in for the site Worker and GitHub
 # The stub serves GET <repo>/<name> from $STORE, accepts one write-once PUT <upload>/<name> into it (409 if present),
 # serves GitHub release URLs from $GH, and checks that the PUT carried the bearer header.
@@ -117,7 +123,7 @@ else
     {
       echo 'apiVersion: v1'; echo 'entries:'; echo '  busbar:'; echo '  - apiVersion: v2'; echo '    appVersion: 1.5.5'
       echo "    digest: $dg"; echo '    name: busbar'; echo '    urls:'
-      echo '    - https://github.com/GetBusbar/busbar-deploy-helm/releases/download/busbar-0.2.10/busbar-0.2.10.tgz'
+      echo "    - https://getbusbar.com/helm/busbar-0.2.10.tgz"
       echo '    version: 0.2.10'; echo 'generated: "2026-11-27T11:53:41Z"'
     } > "$tmp/work/docs/index.yaml"
     (
