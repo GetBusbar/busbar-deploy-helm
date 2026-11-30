@@ -140,6 +140,7 @@ else
 
   setup
   out=$(publish); rc=$?
+  [ $rc -eq 0 ] || printf "%s\n" "$out" | sed "s/^/  publish: /"
   t "e2e first publish succeeds" test $rc -eq 0
   t "e2e uploads the chart" test -f "$tmp/store/busbar-$version.tgz"
   t "e2e backfills the GitHub chart" test -f "$tmp/store/busbar-0.2.10.tgz"
@@ -156,6 +157,7 @@ else
   cp "$tmp/gh/busbar-0.2.10.tgz" "$tmp/store/busbar-0.2.10.tgz"
   printf 'apiVersion: v1\nentries:\n  busbar:\n  - apiVersion: v2\n    name: busbar\n    urls:\n    - http://r2.test/helm/busbar-0.2.10.tgz\n    version: 0.2.10\n' > "$tmp/store/index.yaml"
   out=$(publish); rc=$?
+  [ $rc -eq 0 ] || printf "%s\n" "$out" | sed "s/^/  publish: /"
   t "e2e later publish succeeds" test $rc -eq 0
   t "e2e later publish puts only chart and index" sh -c "[ \"\$(tr '\n' ' ' < '$tmp/store/.puts')\" = 'busbar-$version.tgz index.yaml ' ]"
   t "e2e index keeps the earlier entry" has "$tmp/store/index.yaml" "version: 0.2.10"
