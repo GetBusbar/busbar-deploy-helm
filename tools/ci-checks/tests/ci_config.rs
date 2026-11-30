@@ -23,9 +23,15 @@ const ON_PREM_TAGS: [&str; 7] = [
 const LIVE_TAGS: [&str; 3] = ["native", "linux", "native-protected"];
 const CARRIED: [&str; 1] = ["chart-install"];
 
+fn repo_file(rel: &str) -> String {
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../..")
+        .join(rel);
+    fs::read_to_string(&path).unwrap_or_else(|e| panic!("read {rel}: {e}"))
+}
+
 fn ci_text() -> String {
-    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../.gitlab-ci.yml");
-    fs::read_to_string(&path).expect("read .gitlab-ci.yml")
+    repo_file(".gitlab-ci.yml")
 }
 
 /// Top-level `name:` blocks (a bare key with an indented body) as (name, body).
@@ -120,7 +126,9 @@ fn install_requires_explicit_web_commissioning() {
 
 #[test]
 fn real_install_proof_remains() {
-    let body = job_body(&ci_text(), "chart-install");
+    let job = job_body(&ci_text(), "chart-install");
+    assert!(job.contains("- sh scripts/ci/chart_install.sh"), "{job}");
+    let body = repo_file("scripts/ci/chart_install.sh");
     for command in [
         "kind create cluster --name \"$cluster\" --wait 180s",
         "for fixture in default governance mutable; do",
@@ -184,7 +192,67 @@ fn every_job_tag_is_served_by_a_live_runner() {
 
 #[test]
 fn downloaded_tools_are_arm64_builds() {
+    for rel in [
+        ".gitlab-ci.yml",
+        "scripts/ci/tools.sh",
+        "scripts/ci/chart_install.sh",
+    ] {
+        let text = repo_file(rel);
+        assert!(!text.contains("amd64"), "{rel}");
+        assert!(!text.contains("x86_64"), "{rel}");
+    }
+}
+
+/// A branch with an open MR gets the MR pipeline only; a branch without one still gets a push pipeline; tag, web and
+/// API pipelines keep running. chart-tests carries rules so it runs in the MR pipeline too.
+#[test]
+fn workflow_runs_mr_pipelines_without_branch_duplicates() {
     let text = ci_text();
-    assert!(!text.contains("amd64"));
-    assert!(!text.contains("x86_64"));
+    assert!(
+        text.contains(
+            "workflow:\n  rules:\n    - if: '$CI_OPEN_MERGE_REQUESTS && $CI_PIPELINE_SOURCE == \"push\"'\n      when: never\n    - when: always\n"
+        ),
+        "workflow:rules must drop push pipelines on branches with an open MR and keep every other source"
+    );
+    let body = job_body(&text, "chart-tests");
+    assert!(
+        body.contains("  rules:\n    - when: on_success\n"),
+        "{body}"
+    );
+}
+
+/// Two chart tags pushed close together publish one at a time instead of racing on the index.
+#[test]
+fn chart_publish_is_serialized() {
+    let body = job_body(&ci_text(), "chart-publish");
+    assert!(
+        has_line(&body, "  resource_group:", "chart-publish"),
+        "{body}"
+    );
+}
+
+/// chart-tests runs on the Mac host: no Linux cgroup telemetry that can only ever print nothing.
+#[test]
+fn no_linux_cgroup_telemetry() {
+    assert!(!ci_text().contains("/sys/fs/cgroup"));
+}
+
+/// Downloads and checksums live in scripts/ci/tools.sh (one fetch_verified helper), not inline in the YAML, and the
+/// helper checks with the tool each OS has (shasum on the Mac host, sha256sum on Linux).
+#[test]
+fn downloads_and_checksums_live_in_the_tools_script() {
+    let text = ci_text();
+    for inline in ["curl ", "shasum", "sha256sum", "fetch https://"] {
+        assert!(
+            !text.contains(inline),
+            "inline {inline:?} in .gitlab-ci.yml"
+        );
+    }
+    let tools = repo_file("scripts/ci/tools.sh");
+    assert!(tools.contains("fetch_verified()"), "{tools}");
+    assert!(tools.contains("shasum -a 256 -c -"), "{tools}");
+    assert!(tools.contains("sha256sum -c -"), "{tools}");
+    let install = repo_file("scripts/ci/chart_install.sh");
+    assert!(!install.contains("sha256sum --check"), "{install}");
+    assert!(install.contains("fetch_verified "), "{install}");
 }
