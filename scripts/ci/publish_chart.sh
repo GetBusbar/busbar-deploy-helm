@@ -84,7 +84,6 @@ case "$code" in
       put "$name" "$out/old/$name"
     done < "$out/backfill"
     sed "s#https://getbusbar.com/helm/#$base/#g" "$root/docs/index.yaml" > "$out/old/index.yaml"
-      "$root/docs/index.yaml" > "$out/old/index.yaml"
     ;;
   *) fail "cannot read $base/index.yaml (HTTP $code)" ;;
 esac
