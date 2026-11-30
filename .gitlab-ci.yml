@@ -6,19 +6,23 @@ stages: [test, publish]
 # chart-tests only.
 .tools: &tools |
   set -eu
-  # chart-tests runs on the Mac host (class native): darwin-arm64 tools in the job's build dir (removed after the job);
+  # chart-tests runs on the Mac host (class native): darwin-arm64 tools in a per-job mktemp dir (removed by after_script);
   # chart-install in a Linux VM: linux-arm64.
   case "$(uname -s)" in
-    Darwin) os=darwin; helm_sha=31513e1193da4eb4ae042eb5f98ef9aca7890cfa136f4707c8d4f70e2115bef6; chart_tools="$CI_BUILDS_DIR/chart-tools";;
-    *) os=linux; helm_sha=440cf7add0aee27ebc93fada965523c1dc2e0ab340d4348da2215737fc0d76ad; chart_tools="$(mktemp -d)";;
+    Darwin) os=darwin; helm_sha=31513e1193da4eb4ae042eb5f98ef9aca7890cfa136f4707c8d4f70e2115bef6;;
+    *) os=linux; helm_sha=440cf7add0aee27ebc93fada965523c1dc2e0ab340d4348da2215737fc0d76ad;;
   esac
-  mkdir -p "$chart_tools"
+  # Per-job dir: never a path another job (e.g. an unprotected branch job on the same host) wrote.
+  chart_tools="$(mktemp -d "${TMPDIR:-/tmp}/chart-tools.$CI_JOB_ID.XXXXXX")"
   fetch() { curl --fail --silent --show-error --location "$1" -o "$2"; }
   fetch https://get.helm.sh/helm-v3.19.0-$os-arm64.tar.gz "$chart_tools/helm.tar.gz"
   printf '%s  %s\n' "$helm_sha" "$chart_tools/helm.tar.gz" | shasum -a 256 -c -
   tar -xzf "$chart_tools/helm.tar.gz" -C "$chart_tools"
   export PATH="$chart_tools/$os-arm64:$PATH"
   export HELM_PLUGINS="$chart_tools/plugins"
+
+# after_script runs in a fresh shell: remove this job's tool dir by its job-id-scoped name.
+.tools_cleanup: &tools_cleanup 'rm -rf "${TMPDIR:-/tmp}"/chart-tools.$CI_JOB_ID.*'
 
 chart-tests:
   stage: test
@@ -40,6 +44,7 @@ chart-tests:
           cat "/sys/fs/cgroup/$metric"
         fi
       done
+    - *tools_cleanup
   script:
     - *tools
     # The release tarball (binary + plugin.yaml) unpacked straight into HELM_PLUGINS: no install
@@ -56,7 +61,9 @@ chart-tests:
         helm lint charts/busbar --strict -f "$f"
         helm template t charts/busbar --api-versions cert-manager.io/v1 -f "$f" >/dev/null
       done
-      if helm template t charts/busbar >/dev/null 2>&1; then echo "an install with no config must fail the render"; exit 1; fi
+      # dataTLS.acceptPlaintext gets past the plaintext-listener guard so the config-required guard is what fires.
+      if err=$(helm template t charts/busbar --set dataTLS.acceptPlaintext=true 2>&1 >/dev/null); then echo "an install with no config must fail the render"; exit 1; fi
+      printf '%s' "$err" | grep -Fq 'is REQUIRED and is empty' || { echo "no-config render failed for the wrong reason:"; printf '%s\n' "$err"; exit 1; }
     - sh tests/publish_chart_test.sh
     # bump-chart and the CI-config checks (tools/ci-checks): std-only Rust, no dependencies to fetch.
     - rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal --component rustfmt
@@ -81,6 +88,8 @@ chart-install:
     - if: '$CI_PIPELINE_SOURCE == "web" && $RUN_CHART_INSTALL == "true"'
     - when: never
   timeout: 40m
+  after_script:
+    - *tools_cleanup
   script:
     - *tools
     - |
@@ -121,6 +130,8 @@ chart-publish:
     - if: '$CI_PIPELINE_SOURCE == "push" && $CI_COMMIT_REF_PROTECTED == "true" && $CI_COMMIT_TAG =~ /^chart-v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$/'
     - when: never
   timeout: 15m
+  after_script:
+    - *tools_cleanup
   script:
     - *tools
     - sh scripts/ci/publish_chart.sh
