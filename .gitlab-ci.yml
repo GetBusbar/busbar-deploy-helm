@@ -1,3 +1,6 @@
+default:
+  timeout: 3h # GitLab counts the dispatcher queue plus the run; the 15-minute run budget is enforced by the dispatcher (W-DISPATCH), not here
+
 stages: [test, publish]
 
 # A branch with an open MR gets the MR pipeline only (no duplicate branch pipeline). dev, branches without an MR,
@@ -20,7 +23,7 @@ variables:
 chart-tests:
   stage: test
   tags: ["native${BUSBAR_POOL_SUFFIX}"] # ordinary chart unit tests: class native (Mac host), run once
-  timeout: 15m
+  timeout: 3h
   rules:
     - when: on_success
   variables:
@@ -31,6 +34,9 @@ chart-tests:
   after_script:
     - *tools_cleanup
   script:
+    - |   # no job or default timeout below 3h: the dispatcher claims every job and a claimed job's GitLab timeout starts at the claim (queue plus run); the 15-minute run budget is the dispatcher's (W-DISPATCH)
+      bad=$(awk '/^[[:space:]]*#/ { next } /^[[:space:]]*timeout:[[:space:]]*["0-9]/ && $0 !~ /timeout:[[:space:]]*"?([3-9]|[1-9][0-9]+)[[:space:]]*(h|hours?)([[:space:]"]|$)/ { print FILENAME":"FNR": "$0 }' .gitlab-ci.yml)
+      if [ -n "$bad" ]; then echo "FAIL: a timeout below 3h (write it in hours, 3h or more):"; echo "$bad"; exit 1; fi
     - |   # protected-ref pipelines must take protected runners: a literal unprotected class tag (native, linux, x86) in this CI YAML is refused
       bad=$(awk '/^[[:space:]]*tags:[[:space:]]*\[(native|linux|x86)([^-[:alnum:]_]|$)/ {print FILENAME":"FNR": "$0}' .gitlab-ci.yml)
       if [ -n "$bad" ]; then echo "FAIL: protected-ref pipelines would run these on an unprotected runner (write the tag with the BUSBAR_POOL_SUFFIX suffix):"; echo "$bad"; exit 1; fi
@@ -62,7 +68,7 @@ chart-install:
   rules:
     - if: '$CI_PIPELINE_SOURCE == "web" && $RUN_CHART_INSTALL == "true"'
     - when: never
-  timeout: 40m
+  timeout: 3h
   after_script:
     - *tools_cleanup
   script:
@@ -81,7 +87,7 @@ chart-publish:
   rules:
     - if: '$CI_PIPELINE_SOURCE == "push" && $CI_COMMIT_REF_PROTECTED == "true" && $CI_COMMIT_TAG =~ /^chart-v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$/'
     - when: never
-  timeout: 15m
+  timeout: 3h
   # Two chart tags pushed close together publish one at a time instead of racing on the index.
   resource_group: chart-publish
   after_script:
