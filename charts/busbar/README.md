@@ -16,7 +16,7 @@ guard — see [Admin plane](#admin-plane) below.
 ## Installing
 
 ```console
-helm repo add busbar https://getbusbar.github.io/busbar-deploy-helm
+helm repo add busbar https://getbusbar.com/helm
 helm repo update
 helm install my-busbar busbar/busbar -f my-values.yaml
 ```
