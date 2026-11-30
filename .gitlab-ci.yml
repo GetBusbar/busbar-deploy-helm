@@ -22,7 +22,7 @@ stages: [test, publish]
 
 chart-tests:
   stage: test
-  tags: [native] # ordinary chart unit tests: class native (Mac host), run once
+  tags: ["native${BUSBAR_POOL_SUFFIX}"] # ordinary chart unit tests: class native (Mac host), run once
   timeout: 15m
   variables:
     BUSBAR_JOB_SIZE: S
@@ -77,7 +77,7 @@ chart-tests:
 # the current on-prem pool cannot supply it. Opting in does not waive that qualification prerequisite.
 chart-install:
   stage: test
-  tags: [linux] # kind needs Docker: a Linux VM
+  tags: ["linux${BUSBAR_POOL_SUFFIX}"] # kind needs Docker: a Linux VM
   when: manual
   allow_failure: true
   rules:

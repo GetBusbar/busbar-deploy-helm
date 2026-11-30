@@ -76,7 +76,12 @@ fn tags_of(line: &str) -> Option<Vec<String>> {
     Some(
         rest[..end]
             .split(',')
-            .map(|t| t.trim().to_string())
+            .map(|t| {
+                t.trim()
+                    .trim_matches('"')
+                    .replace("${BUSBAR_POOL_SUFFIX}", "")
+                    .to_string()
+            })
             .collect(),
     )
 }
