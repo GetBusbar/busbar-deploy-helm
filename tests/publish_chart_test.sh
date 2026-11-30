@@ -95,7 +95,7 @@ case "$url" in
 esac
 if [ "$method" = PUT ]; then
   grep -Fq "Bearer $BUSBAR_DL_TOKEN" "$hdr" || { echo "stubcurl: no bearer on the PUT" >&2; exit 22; }
-  [ ! -e "$f" ] || exit 22
+  [ ! -e "$f" ] || [ "$name" = index.yaml ] || exit 22 # only the index is replaceable, as at the Worker
   cp "$data" "$f"; echo "$name" >> "$STORE/.puts"; exit 0
 fi
 if [ -f "$f" ]; then code=200; [ -z "$out" ] || cp "$f" "$out"; else code=404; fi
