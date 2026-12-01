@@ -7,6 +7,10 @@ stages: [test, publish]
 # tags, web and API pipelines run as before.
 workflow:
   rules:
+    - if: '$CI_COMMIT_TAG && $CI_COMMIT_TAG !~ /^(v|chart-v)[0-9]/' # owner directive #50: release tags only (v*, and chart-v* which chart-publish keys on); archive/* and every other tag never
+      when: never
+    - if: '$CI_PIPELINE_SOURCE == "push" && $CI_COMMIT_BRANCH && $CI_COMMIT_BRANCH !~ /^(dev|qa|main|train\/.+)$/' # owner directive #50: branch pushes only on dev, qa, main and the merge train
+      when: never
     - if: '$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH'
     - if: '$CI_OPEN_MERGE_REQUESTS && $CI_PIPELINE_SOURCE == "push"'
       when: never
