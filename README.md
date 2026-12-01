@@ -8,7 +8,7 @@ The official Helm chart repository for [busbar](https://getbusbar.com), a Rust L
 ## Usage
 
 ```console
-helm repo add busbar https://getbusbar.github.io/busbar-deploy-helm
+helm repo add busbar https://getbusbar.com/helm
 helm repo update
 helm install my-busbar busbar/busbar -f my-values.yaml
 ```
@@ -79,16 +79,19 @@ successful cluster installation. The admin-mtls fixture remains render-tested on
 
 ## Repository index and releasing a chart
 
-`https://getbusbar.github.io/busbar-deploy-helm/index.yaml` is served by GitHub Pages from the `docs/` folder of
-branch `dev` on the GitHub mirror (Settings > Pages > Deploy from a branch, `dev`, `/docs`). GitHub is never a
-source: the GitLab push mirror carries `dev` there.
+The Helm repository is `https://getbusbar.com/helm` (`https://getbusbar.com/helm/index.yaml`, charts at
+`https://getbusbar.com/helm/busbar-<version>.tgz`). It is served by the getbusbar.com site Worker from the Busbar
+downloads bucket (R2). GitLab is the source: the chart's release job uploads there, nothing is pushed to GitHub.
 
-Charts up to 0.2.10 are GitHub release assets (the index entries keep their URLs; `scripts/ci/gen_index.sh`
-built them). From 0.4.0 the package itself lives in `docs/` next to the index, so a release is one commit.
+The former repository URL, `https://getbusbar.github.io/busbar-deploy-helm`, is kept for a transition period as
+a redirect and an index pointing at the new URL (the `gh-pages` branch); update your `helm repo add` to the new URL.
+`docs/index.yaml` is the historical index of the charts up to 0.2.10 (GitHub release assets): the first R2 publish
+backfills them into the bucket, and it is not used afterwards.
 
 To release: bump `version` and `appVersion` in `charts/busbar/Chart.yaml`, merge to `main` through the
 usual dev, qa, main promotion, then push the **protected** tag `chart-vX.Y.Z` (X.Y.Z equal to the chart
 `version`) on a commit that is on `main`. The `chart-publish` job (`scripts/ci/publish_chart.sh`) packages
-the chart, merges its entry into `docs/index.yaml` and commits both to `dev`. It refuses an unprotected
-ref, a tag that disagrees with `Chart.yaml`, a commit that is not on `main`, and a version that is already
-published. Chart releases are final-only: no `-rc` chart tags.
+the chart, merges its entry into the served index and uploads the chart and then the index with its GitLab
+id_token (keyless; the Worker admits only this project, only a final `chart-v` tag, only the `prod`
+environment). It refuses an unprotected ref, a tag that disagrees with `Chart.yaml`, a commit that is not on
+`main`, and a version that is already published. Chart releases are final-only: no `-rc` chart tags.
