@@ -75,13 +75,18 @@ chart-install:
     - sh scripts/ci/chart_install.sh
 
 # The chart release: a protected chart-vX.Y.Z tag (final-only; the tagged commit must be on main) packages
-# the chart and commits busbar-<version>.tgz plus the merged docs/index.yaml to dev, which the existing
-# push mirror carries to GitHub, where Pages serves docs/. scripts/ci/publish_chart.sh refuses on its own
-# anything this rule would let through (unprotected ref, tag not matching Chart.yaml, commit off main,
-# a version already published). Normal push and MR pipelines never contain this job.
+# the chart and uploads busbar-<version>.tgz plus the merged index.yaml to the Busbar downloads bucket,
+# served as the Helm repository https://getbusbar.com/helm. The upload is keyless: the job's GitLab id_token
+# (BUSBAR_DL_TOKEN, audience the download host, environment prod) authorises it at the site Worker; no secret
+# is stored. scripts/ci/publish_chart.sh refuses on its own anything this rule would let through
+# (unprotected ref, tag not matching Chart.yaml, commit off main, a version already published). Normal push
+# and MR pipelines never contain this job.
 chart-publish:
   stage: publish
   tags: [native-protected]
+  environment: {name: prod, action: access}
+  id_tokens:
+    BUSBAR_DL_TOKEN: {aud: https://getbusbar.com/download}
   variables:
     GIT_DEPTH: "0"
   rules:

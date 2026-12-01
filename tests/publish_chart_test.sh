@@ -34,6 +34,8 @@ t "publish: chart-v tag only"    job_has chart-publish '$CI_COMMIT_TAG =~ /^char
 t "publish: else never"          job_has chart-publish "- when: never"
 t "publish: protected runner"    job_has chart-publish "tags: [native-protected]"
 t "publish: runs the script"     job_has chart-publish "scripts/ci/publish_chart.sh"
+t "publish: id_token for the downloads host" job_has chart-publish "BUSBAR_DL_TOKEN: {aud: https://getbusbar.com/download}"
+t "publish: environment prod"   job_has chart-publish "environment: {name: prod"
 t "chart-tests does not publish"   job_lacks chart-tests publish_chart.sh
 t "chart-install does not publish" job_lacks chart-install publish_chart.sh
 
@@ -63,40 +65,118 @@ for tag in v1.6.0 "chart-v0$version" "chart-v$version-rc.1" chart-v1.2; do
 done
 t "refuses tag != Chart.yaml" refuses "Chart.yaml" CI_COMMIT_TAG=chart-v9.9.9 CI_COMMIT_REF_PROTECTED=true
 
-# --- end to end
+# --- transition: the old GitHub Pages URL still answers (docs/ on dev), pointing at the new repository
+t "docs index: no chart url on GitHub releases"  lacks "$root/docs/index.yaml" "releases/download"
+t "docs index: has the charts"                  has "$root/docs/index.yaml" "https://getbusbar.com/helm/busbar-0.2.10.tgz"
+t "docs redirect page: meta refresh"            has "$root/docs/index.html" 'http-equiv="refresh" content="0; url=https://getbusbar.com/helm/"'
+t "docs redirect page: link and canonical"      has "$root/docs/index.html" 'rel="canonical" href="https://getbusbar.com/helm/"'
+
+# --- end to end against a stub curl standing in for the site Worker and GitHub
+# The stub serves GET <repo>/<name> from $STORE, accepts one write-once PUT <upload>/<name> into it (409 if present),
+# serves GitHub release URLs from $GH, and checks that the PUT carried the bearer header.
+stub=$tmp/stubcurl
+cat > "$stub" <<'STUB'
+#!/bin/sh
+method=GET out= wout= data= hdr=
+while [ $# -gt 0 ]; do
+  case "$1" in
+    -X) method=$2; shift ;;
+    --output|-o) out=$2; shift ;;
+    --write-out) wout=$2; shift ;;
+    --data-binary) data=${2#@}; shift ;;
+    -H) case "$2" in @*) hdr=${2#@} ;; esac; shift ;;
+    -*) ;;
+    *) url=$1 ;;
+  esac
+  shift
+done
+name=${url##*/}
+case "$url" in
+  https://github.com/*) f=$GH/$name ;;
+  http://r2.test/helm/*) f=$STORE/$name ;;
+  http://r2.test/upload/*) f=$STORE/$name ;;
+  *) echo "stubcurl: unexpected url $url" >&2; exit 7 ;;
+esac
+if [ "$method" = PUT ]; then
+  grep -Fq "Bearer $BUSBAR_DL_TOKEN" "$hdr" || { echo "stubcurl: no bearer on the PUT" >&2; exit 22; }
+  [ ! -e "$f" ] || [ "$name" = index.yaml ] || exit 22 # only the index is replaceable, as at the Worker
+  cp "$data" "$f"; echo "$name" >> "$STORE/.puts"; exit 0
+fi
+if [ -f "$f" ]; then code=200; [ -z "$out" ] || cp "$f" "$out"; else code=404; fi
+[ -z "$wout" ] || printf '%s' "$code"
+[ "$code" = 200 ] || [ -n "$wout" ] || exit 22
+exit 0
+STUB
+chmod +x "$stub"
+
 if ! command -v helm >/dev/null 2>&1; then
   bad "helm is required for the end-to-end cases"
 else
   gitenv="GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@example.invalid GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@example.invalid"
-  setup() { # fresh remote + work checkout detached at the chart tag
-    rm -rf "$tmp/remote.git" "$tmp/work"
+  setup() { # fresh remote + work checkout detached at the chart tag, a fresh empty R2 store and GitHub
+    rm -rf "$tmp/remote.git" "$tmp/work" "$tmp/store" "$tmp/gh"
+    mkdir "$tmp/store" "$tmp/gh"
     git init -q --bare -b main "$tmp/remote.git"
     mkdir -p "$tmp/work/docs" "$tmp/work/scripts/ci"
     cp -R "$root/charts" "$tmp/work/charts"
     rm -rf "$tmp/work/charts/busbar/tests"
-    cp "$root/docs/index.yaml" "$tmp/work/docs/"
     cp "$script" "$tmp/work/scripts/ci/"
+    # One backfillable old chart, as the real docs/index.yaml has (its bytes and digest are the stub's).
+    printf 'old chart bytes' > "$tmp/gh/busbar-0.2.10.tgz"
+    dg=$(shasum -a 256 "$tmp/gh/busbar-0.2.10.tgz" | cut -d' ' -f1)
+    {
+      echo 'apiVersion: v1'; echo 'entries:'; echo '  busbar:'; echo '  - apiVersion: v2'; echo '    appVersion: 1.5.5'
+      echo "    digest: $dg"; echo '    name: busbar'; echo '    urls:'
+      echo "    - https://getbusbar.com/helm/busbar-0.2.10.tgz"
+      echo '    version: 0.2.10'; echo 'generated: "2026-11-27T11:53:41Z"'
+    } > "$tmp/work/docs/index.yaml"
     (
       cd "$tmp/work" && export $gitenv &&
       git init -q -b main && git add -A && git commit -q -m release &&
       git remote add origin "$tmp/remote.git" &&
-      git push -q origin main && git push -q origin main:dev &&
+      git push -q origin main &&
       git tag "chart-v$version" && git checkout -q --detach "chart-v$version"
     )
   }
-  publish() { (cd "$tmp/work" && env -i PATH="$PATH" HOME="$tmp" $gitenv CI_COMMIT_TAG="chart-v$version" CI_COMMIT_REF_PROTECTED=true sh scripts/ci/publish_chart.sh 2>&1); }
-  dev_show() { git -C "$tmp/remote.git" show "dev:$1"; }
+  publish() { (cd "$tmp/work" && env -i PATH="$PATH" HOME="$tmp" $gitenv CI_COMMIT_TAG="chart-v$version" CI_COMMIT_REF_PROTECTED=true \
+    BUSBAR_DL_TOKEN=tok CURL="$stub" STORE="$tmp/store" GH="$tmp/gh" HELM_REPO_URL=http://r2.test/helm HELM_UPLOAD_URL=http://r2.test/upload \
+    sh scripts/ci/publish_chart.sh 2>&1); }
 
   setup
   out=$(publish); rc=$?
-  t "e2e publish succeeds" test $rc -eq 0
-  t "e2e dev has the package" sh -c "git -C '$tmp/remote.git' cat-file -e 'dev:docs/busbar-$version.tgz'"
-  dev_show docs/index.yaml > "$tmp/index.yaml"
-  t "e2e index has the new url" has "$tmp/index.yaml" "https://getbusbar.github.io/busbar-deploy-helm/busbar-$version.tgz"
-  t "e2e index keeps 0.2.10" has "$tmp/index.yaml" "version: 0.2.10"
-  t "e2e main untouched" sh -c "! git -C '$tmp/remote.git' ls-tree -r --name-only main | grep -q '\.tgz'"
+  [ $rc -eq 0 ] || printf "%s\n" "$out" | sed "s/^/  publish: /"
+  t "e2e first publish succeeds" test $rc -eq 0
+  t "e2e uploads the chart" test -f "$tmp/store/busbar-$version.tgz"
+  t "e2e backfills the GitHub chart" test -f "$tmp/store/busbar-0.2.10.tgz"
+  t "e2e uploads the index last" sh -c "[ \"\$(tail -n 1 '$tmp/store/.puts')\" = index.yaml ]"
+  t "e2e pushes nothing to git" sh -c "! git -C '$tmp/remote.git' rev-parse -q --verify dev"
+  t "e2e index has the new url" has "$tmp/store/index.yaml" "http://r2.test/helm/busbar-$version.tgz"
+  t "e2e index keeps 0.2.10 on the new host" has "$tmp/store/index.yaml" "http://r2.test/helm/busbar-0.2.10.tgz"
+  t "e2e index has no github release url" lacks "$tmp/store/index.yaml" "releases/download"
   out=$(publish); rc=$?
   t "e2e refuses republish" sh -c "[ $rc -ne 0 ] && printf '%s' '$out' | grep -Fq 'already published'"
+
+  # A later chart: the served index is the base and nothing is backfilled.
+  setup
+  cp "$tmp/gh/busbar-0.2.10.tgz" "$tmp/store/busbar-0.2.10.tgz"
+  printf 'apiVersion: v1\nentries:\n  busbar:\n  - apiVersion: v2\n    name: busbar\n    urls:\n    - http://r2.test/helm/busbar-0.2.10.tgz\n    version: 0.2.10\n' > "$tmp/store/index.yaml"
+  out=$(publish); rc=$?
+  [ $rc -eq 0 ] || printf "%s\n" "$out" | sed "s/^/  publish: /"
+  t "e2e later publish succeeds" test $rc -eq 0
+  t "e2e later publish puts only chart and index" sh -c "[ \"\$(tr '\n' ' ' < '$tmp/store/.puts')\" = 'busbar-$version.tgz index.yaml ' ]"
+  t "e2e index keeps the earlier entry" has "$tmp/store/index.yaml" "version: 0.2.10"
+
+  # A backfill chart that does not match its index digest is refused before anything is uploaded.
+  setup
+  printf 'tampered' > "$tmp/gh/busbar-0.2.10.tgz"
+  out=$(publish); rc=$?
+  t "e2e refuses a backfill digest mismatch" sh -c "[ $rc -ne 0 ] && printf '%s' '$out' | grep -Fq 'digest'"
+  t "e2e uploads nothing after a mismatch" test ! -e "$tmp/store/index.yaml"
+
+  # No id_token, no publish.
+  setup
+  out=$(cd "$tmp/work" && env -i PATH="$PATH" HOME="$tmp" $gitenv CI_COMMIT_TAG="chart-v$version" CI_COMMIT_REF_PROTECTED=true sh scripts/ci/publish_chart.sh 2>&1); rc=$?
+  t "e2e refuses without BUSBAR_DL_TOKEN" sh -c "[ $rc -ne 0 ] && printf '%s' '$out' | grep -Fq 'BUSBAR_DL_TOKEN'"
 
   setup
   (cd "$tmp/work" && export $gitenv && echo x > extra && git add extra && git commit -q -m off-main && git tag -f "chart-v$version")
