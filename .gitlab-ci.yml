@@ -65,13 +65,16 @@ chart-tests:
 # the current on-prem pool cannot supply it. Opting in does not waive that qualification prerequisite.
 chart-install:
   stage: test
-  tags: ["linux${BUSBAR_POOL_SUFFIX}"] # kind needs Docker: a Linux VM
+  tags: ["linux${BUSBAR_POOL_SUFFIX}"] # f4: kind needs a Docker daemon and the job boots Linux pods, so it runs Linux code on a Linux VM
   when: manual
   allow_failure: true
   rules:
     - if: '$CI_PIPELINE_SOURCE == "web" && $RUN_CHART_INSTALL == "true"'
     - when: never
   timeout: 3h
+  variables:
+    DISPATCH_EXECUTES: linux-arm # f4: boots a kind cluster and runs the chart's Linux containers
+    DISPATCH_REUSE: "off" # commissioning run, reads a live cluster
   after_script:
     - *tools_cleanup
   script:
@@ -91,6 +94,7 @@ chart-publish:
   id_tokens:
     BUSBAR_DL_TOKEN: {aud: https://getbusbar.com/download}
   variables:
+    DISPATCH_REUSE: "off" # publishes the chart
     GIT_DEPTH: "0"
   rules:
     - if: '$CI_PIPELINE_SOURCE == "push" && $CI_COMMIT_REF_PROTECTED == "true" && $CI_COMMIT_TAG =~ /^chart-v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$/'
