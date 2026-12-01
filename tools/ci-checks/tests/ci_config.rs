@@ -256,3 +256,21 @@ fn downloads_and_checksums_live_in_the_tools_script() {
     assert!(!install.contains("sha256sum --check"), "{install}");
     assert!(install.contains("fetch_verified "), "{install}");
 }
+
+/// Owner directive #50: CI runs only when expected. Only v* (and chart-v*, which chart-publish keys on) release
+/// tags, and branch pushes only on dev, qa, main and the merge train; archive/* tags, other tags and
+/// feature-branch pushes get no pipeline.
+#[test]
+fn workflow_runs_only_when_expected() {
+    let text = ci_text();
+    assert!(
+        text.contains("- if: '$CI_COMMIT_TAG && $CI_COMMIT_TAG !~ /^(v|chart-v)[0-9]/'"),
+        "workflow:rules lacks the never-guard for non-release tags"
+    );
+    assert!(
+        text.contains(
+            r#"- if: '$CI_PIPELINE_SOURCE == "push" && $CI_COMMIT_BRANCH && $CI_COMMIT_BRANCH !~ /^(dev|qa|main|train\/.+)$/'"#
+        ),
+        "workflow:rules lacks the never-guard for pushes to other branches"
+    );
+}
