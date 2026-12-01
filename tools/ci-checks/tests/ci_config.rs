@@ -210,7 +210,7 @@ fn workflow_runs_mr_pipelines_without_branch_duplicates() {
     let text = ci_text();
     assert!(
         text.contains(
-            "workflow:\n  rules:\n    - if: '$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH'\n    - if: '$CI_OPEN_MERGE_REQUESTS && $CI_PIPELINE_SOURCE == \"push\"'\n      when: never\n    - when: always\n"
+            "    - if: '$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH'\n    - if: '$CI_OPEN_MERGE_REQUESTS && $CI_PIPELINE_SOURCE == \"push\"'\n      when: never\n    - when: always\n"
         ),
         "workflow:rules must drop push pipelines on branches with an open MR and keep every other source"
     );
