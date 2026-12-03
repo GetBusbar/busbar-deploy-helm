@@ -31,7 +31,7 @@ chart-tests:
   rules:
     - when: on_success
   variables:
-    BUSBAR_JOB_SIZE: S
+    DISPATCH_JOB_SIZE: S
     RUSTC_WRAPPER: ""
     RUSTUP_TOOLCHAIN: "1.98.0" # the host has rustup; the toolchain is installed per job
     CARGO_HOME: $CI_PROJECT_DIR/.cargo-home
