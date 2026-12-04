@@ -78,7 +78,6 @@ chart-install:
   timeout: 3h
   variables:
     DISPATCH_EXECUTES: linux-arm # f4: boots a kind cluster and runs the chart's Linux containers
-    DISPATCH_REUSE: "off" # commissioning run, reads a live cluster
   after_script:
     - *tools_cleanup
   script:
@@ -98,7 +97,6 @@ chart-publish:
   id_tokens:
     BUSBAR_DL_TOKEN: {aud: https://getbusbar.com/download}
   variables:
-    DISPATCH_REUSE: "off" # publishes the chart
     GIT_DEPTH: "0"
   rules:
     - if: '$CI_PIPELINE_SOURCE == "push" && $CI_COMMIT_REF_PROTECTED == "true" && $CI_COMMIT_TAG =~ /^chart-v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$/'
