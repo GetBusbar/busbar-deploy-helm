@@ -38,6 +38,11 @@ t "publish: id_token for the downloads host" job_has chart-publish "BUSBAR_DL_TO
 t "publish: environment prod"   job_has chart-publish "environment: {name: prod"
 t "chart-tests does not publish"   job_lacks chart-tests publish_chart.sh
 t "chart-install does not publish" job_lacks chart-install publish_chart.sh
+# never-superseded: the dispatcher never cancels the publish mid-upload when a newer pipeline arrives
+# (DISPATCH_SUPERSEDE "off"); ordinary test jobs stay cancellable (negative controls).
+t "publish: never superseded"            job_has chart-publish 'DISPATCH_SUPERSEDE: "off"'
+t "chart-tests stays supersedable"       job_lacks chart-tests DISPATCH_SUPERSEDE
+t "chart-install stays supersedable"     job_lacks chart-install DISPATCH_SUPERSEDE
 
 # --- tool dir: per job, never a path shared across jobs (the protected publish job must not run a binary
 # an unprotected branch job wrote)
