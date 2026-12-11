@@ -44,12 +44,10 @@ spec:
       imagePullPolicy: {{ .Values.image.pullPolicy }}
       args: []
       env:
+        # Only BUSBAR_CONFIG is set: busbar 1.6.0 retired BUSBAR_PROVIDERS and resolves
+        # providers.yaml beside the resolved config (/etc/busbar/providers.yaml).
         - name: BUSBAR_CONFIG
           value: /etc/busbar/config.yaml
-        {{- if $mountProviders }}
-        - name: BUSBAR_PROVIDERS
-          value: /etc/busbar/providers.yaml
-        {{- end }}
       {{- if or (and .Values.secrets.create .Values.secrets.data) .Values.secrets.existingSecret }}
       envFrom:
         - secretRef:
@@ -129,6 +127,9 @@ spec:
         - name: governance-data
           mountPath: {{ dir .Values.governance.dbPath }}
         {{- end }}
+        {{- with .Values.extraVolumeMounts }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
   volumes:
     - name: config
       configMap:
@@ -149,6 +150,9 @@ spec:
     - name: data-tls
       secret:
         secretName: {{ .Values.dataTLS.existingSecret }}
+    {{- end }}
+    {{- with .Values.extraVolumes }}
+    {{- toYaml . | nindent 4 }}
     {{- end }}
   {{- with .Values.nodeSelector }}
   nodeSelector:

@@ -82,6 +82,16 @@ tolerations: []
 # -- Affinity rules for pod scheduling.
 affinity: {}
 
+# -- Additional volumes to add to the busbar pod (e.g. a PVC, Secret, ConfigMap,
+# or emptyDir for signed 1.6.0 plugins or `plugins.fetch` downloads when
+# `securityContext.readOnlyRootFilesystem` is true).
+extraVolumes: []
+
+# -- Additional volumeMounts to add to the busbar container. Pair with
+# `extraVolumes` (e.g. mount signed plugins at `/etc/busbar/plugins` and set
+# `config.plugins.enabled: true` plus `config.plugins.dir: /etc/busbar/plugins`).
+extraVolumeMounts: []
+
 # -- The busbar deploy config (config.yaml). Rendered into a ConfigMap and
 # mounted at /etc/busbar/config.yaml (env BUSBAR_CONFIG). The chart ALWAYS
 # manages `listen` (data plane), `admin_listen` (admin plane) and `tls`
@@ -186,7 +196,8 @@ secrets:
 # wired through `auth.admin_auth`. This values block is the chart-level switch
 # that renders that 1.6.0 shape: with governance enabled the chart renders a
 # `store:` (governance.store.module below) unless you set `config.store`
-# yourself. With governance disabled the chart renders no `store:`.
+# yourself. With governance disabled the chart defaults `store: { module: memory }`
+# unless you set `config.store` yourself (busbar 1.6.0 requires `store:` at boot).
 governance:
   # -- Enable governance: an admin-tokens identity provider on `auth.admin_auth`,
   # a durable-store slot, and a single-writer workload. Switches the workload to
@@ -211,9 +222,9 @@ governance:
     #
     #   any other name -- a durable store, which in 1.6.0 is a signed
     #     `kind: store` plugin built against the 1.6.0 SDK (a 1.5.x store plugin
-    #     no longer loads). YOU supply it: mount the tarball into the pod, set
-    #     `config.plugins.enabled: true` and `config.plugins.dir`, and pin the
-    #     archive's SHA-256 in the base `config.plugins.fetch` entry (a dropped-in
+    #     no longer loads). YOU supply it: mount the tarball into the pod via
+    #     `extraVolumes` / `extraVolumeMounts`, set `config.plugins.enabled: true`
+    #     and `config.plugins.dir`, and pin the archive's SHA-256 in the base `config.plugins.fetch` entry (a dropped-in
     #     store plugin is read before the Store opens, so its hash is checked
     #     against that operator entry). The chart fails the render if you name a
     #     non-memory module without `config.plugins.enabled`, because busbar
