@@ -59,18 +59,18 @@ tests:
             mountPath: /etc/busbar/providers.yaml
             subPath: providers.yaml
             readOnly: true
-  - it: points BUSBAR_PROVIDERS at a chart-rendered provider catalog
+  - it: mounts a chart-rendered provider catalog beside config.yaml without the retired BUSBAR_PROVIDERS env var
     template: deployment.yaml
     set:
       providersCatalog:
         anthropic:
           base_url: https://api.anthropic.com
     asserts:
-      - contains:
+      - notContains:
           path: spec.template.spec.containers[0].env
           content:
             name: BUSBAR_PROVIDERS
-            value: /etc/busbar/providers.yaml
+          any: true
       - contains:
           path: spec.template.spec.containers[0].volumeMounts
           content:
@@ -96,3 +96,56 @@ tests:
           content:
             name: BUSBAR_PROVIDERS
           any: true
+  - it: wires extraVolumes and extraVolumeMounts on the Deployment for signed plugins
+    template: deployment.yaml
+    set:
+      extraVolumes:
+        - name: plugins
+          emptyDir: {}
+      extraVolumeMounts:
+        - name: plugins
+          mountPath: /etc/busbar/plugins
+    asserts:
+      - contains:
+          path: spec.template.spec.volumes
+          content:
+            name: plugins
+            emptyDir: {}
+      - contains:
+          path: spec.template.spec.containers[0].volumeMounts
+          content:
+            name: plugins
+            mountPath: /etc/busbar/plugins
+  - it: wires extraVolumes and extraVolumeMounts on the governance StatefulSet
+    template: statefulset.yaml
+    set:
+      governance.enabled: true
+      extraVolumes:
+        - name: plugins
+          persistentVolumeClaim:
+            claimName: busbar-plugins
+      extraVolumeMounts:
+        - name: plugins
+          mountPath: /etc/busbar/plugins
+          readOnly: true
+    asserts:
+      - contains:
+          path: spec.template.spec.volumes
+          content:
+            name: plugins
+            persistentVolumeClaim:
+              claimName: busbar-plugins
+      - contains:
+          path: spec.template.spec.containers[0].volumeMounts
+          content:
+            name: plugins
+            mountPath: /etc/busbar/plugins
+            readOnly: true
+  - it: rejects an extraVolumeMounts entry missing mountPath via values.schema.json
+    template: deployment.yaml
+    set:
+      extraVolumeMounts:
+        - name: plugins
+    asserts:
+      - failedTemplate:
+          errorPattern: mountPath

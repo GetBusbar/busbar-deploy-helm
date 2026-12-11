@@ -15,7 +15,7 @@ tests:
     asserts:
       - equal:
           path: spec.template.metadata.annotations["checksum/config"]
-          value: 233dff6a44eb30460fdcb5c87671dbd8d6c61addf3d8b47fe45d74c024a5b384
+          value: 3ebc5bd30353582c2e00c246503219f2964f165860ca0b4eee8dcb8f080147e7
   - it: checksums are identical across chart and app versions
     template: deployment.yaml
     chart:
@@ -24,7 +24,7 @@ tests:
     asserts:
       - equal:
           path: spec.template.metadata.annotations["checksum/config"]
-          value: 233dff6a44eb30460fdcb5c87671dbd8d6c61addf3d8b47fe45d74c024a5b384
+          value: 3ebc5bd30353582c2e00c246503219f2964f165860ca0b4eee8dcb8f080147e7
   - it: checksum changes when the config data changes
     template: deployment.yaml
     set:
@@ -34,7 +34,7 @@ tests:
           path: spec.template.metadata.annotations["checksum/config"]
       - notEqual:
           path: spec.template.metadata.annotations["checksum/config"]
-          value: 233dff6a44eb30460fdcb5c87671dbd8d6c61addf3d8b47fe45d74c024a5b384
+          value: 3ebc5bd30353582c2e00c246503219f2964f165860ca0b4eee8dcb8f080147e7
   - it: rolls pods when secret data changes
     template: deployment.yaml
     set:
