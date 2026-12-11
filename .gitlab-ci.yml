@@ -70,10 +70,10 @@ chart-tests:
 chart-install:
   stage: test
   tags: ["linux${BUSBAR_POOL_SUFFIX}"] # f4: kind needs a Docker daemon and the job boots Linux pods, so it runs Linux code on a Linux VM
-  when: manual
-  allow_failure: true
   rules:
     - if: '$CI_PIPELINE_SOURCE == "web" && $RUN_CHART_INSTALL == "true"'
+      when: manual
+      allow_failure: true
     - when: never
   timeout: 3h
   variables:
