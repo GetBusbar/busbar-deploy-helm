@@ -263,3 +263,24 @@ tests:
       - notMatchRegex:
           path: data["config.yaml"]
           pattern: 'listen_insecure_transport'
+  - it: defaults store.module to memory on the non-governance path (1.6 requires store at boot)
+    values: [../ci/default-values.yaml]
+    asserts:
+      - matchRegex:
+          path: data["config.yaml"]
+          pattern: '^config_version: 1\n'
+      - matchRegex:
+          path: data["config.yaml"]
+          pattern: 'store:\s+module: memory'
+  - it: preserves an explicit config.store on the non-governance path
+    values: [../ci/default-values.yaml]
+    set:
+      config.plugins.enabled: true
+      config.store.module: postgres
+    asserts:
+      - matchRegex:
+          path: data["config.yaml"]
+          pattern: 'store:\s+module: postgres'
+      - notMatchRegex:
+          path: data["config.yaml"]
+          pattern: 'module: memory'

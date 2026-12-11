@@ -247,6 +247,8 @@ networkPolicy:
 | `nodeSelector` | Node selector | `{}` |
 | `tolerations` | Tolerations | `[]` |
 | `affinity` | Affinity | `{}` |
+| `extraVolumes` | Additional pod volumes (e.g. signed 1.6.0 plugins or writable `plugins.fetch` cache) | `[]` |
+| `extraVolumeMounts` | Additional mounts on the `busbar` container (paired with `extraVolumes`) | `[]` |
 | `config` | **Required.** Structured map rendered to `config.yaml` (chart manages `listen`, `admin_listen`, `tls`, and `admin_tls` when `adminTLS.enabled`; setting a managed key here fails the render) | `{}` (fails the render) |
 | `configMutability.mode` | `locked` / `none` (see [Config mutability](#config-mutability)) | `locked` |
 | `providersCatalog` | Optional map rendered to `providers.yaml` (else the image's catalog is used) | `{}` |

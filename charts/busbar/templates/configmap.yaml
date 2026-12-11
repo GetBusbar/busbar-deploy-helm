@@ -38,13 +38,21 @@ flipped back to true.
 {{- end -}}
 {{- $_ := set $add "auth" (dict "admin_auth" (list "admin-tokens")) -}}
 {{- end -}}
+{{- end -}}
+{{- /* busbar 1.6.0 requires a top-level `store:` block at boot whenever config_version: 1
+       is stamped (no 1.5.5 auto-migration runs). Default to the compiled-in `memory` store
+       unless the operator set `config.store` (or governance.store.module when governance is
+       enabled). */ -}}
 {{- if not (hasKey $userCfg "store") -}}
+{{- if .Values.governance.enabled -}}
 {{- $storeModule := .Values.governance.store.module | default "memory" -}}
 {{- $store := dict "module" $storeModule -}}
 {{- if ne $storeModule "memory" -}}
 {{- $_ := set $store "settings" (dict "db_path" .Values.governance.dbPath) -}}
 {{- end -}}
 {{- $_ := set $add "store" $store -}}
+{{- else -}}
+{{- $_ := set $add "store" (dict "module" "memory") -}}
 {{- end -}}
 {{- end -}}
 {{- $cfg := $userCfg -}}
