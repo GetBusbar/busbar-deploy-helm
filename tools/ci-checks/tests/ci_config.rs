@@ -104,8 +104,11 @@ fn carried_jobs_are_manual_and_allow_failure() {
     let text = ci_text();
     for name in CARRIED {
         let body = job_body(&text, name);
-        assert!(has_line(&body, "  when:", "manual"), "{name}");
-        assert!(has_line(&body, "  allow_failure:", "true"), "{name}");
+        // GitLab silently ignores top-level `when:` when `rules:` is present; both must live inside the matching rule.
+        assert!(!has_line(&body, "  when:", "manual"), "{name}");
+        assert!(!has_line(&body, "  allow_failure:", "true"), "{name}");
+        assert!(has_line(&body, "      when:", "manual"), "{name}");
+        assert!(has_line(&body, "      allow_failure:", "true"), "{name}");
     }
 }
 
