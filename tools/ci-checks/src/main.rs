@@ -237,17 +237,17 @@ fn bump(path: &str, candidate: &str) {
         None => fail(&format!("could not find an 'appVersion:' line in {path}")),
     };
 
-    if candidate.contains('+') {
-        fail(&format!(
-            "candidate {candidate:?} contains build metadata ('+'), which is not a valid OCI image tag"
-        ));
-    }
     if parse_semver(candidate) <= parse_semver(&current_app_version) {
         println!(
             "appVersion {current_app_version} already >= candidate {candidate} \
              (chart is ahead of the latest tagged release) - no-op"
         );
         return;
+    }
+    if candidate.contains('+') {
+        fail(&format!(
+            "candidate {candidate:?} contains build metadata ('+'), which is not a valid OCI image tag"
+        ));
     }
 
     let new_patch = match patch.checked_add(1) {
