@@ -23,20 +23,42 @@ ACCEPT='application/vnd.oci.image.index.v1+json,application/vnd.oci.image.manife
 # Prints the HTTP status of a HEAD-equivalent manifest fetch. Anonymous pull token, because that is
 # exactly the credential a chart user has.
 manifest_status() {
-  local repo="$1" tag="$2" token
+  local repo="$1" tag="$2" token hdr status
   token="$(curl -fsS --max-time 30 \
     "https://auth.docker.io/token?service=registry.docker.io&scope=repository:${repo}:pull" \
     | python3 -c 'import json,sys; print(json.load(sys.stdin)["token"])')" || return 1
-  curl -sS --max-time 30 -o /dev/null -w '%{http_code}' \
-    -H "Authorization: Bearer ${token}" -H "Accept: ${ACCEPT}" \
-    "https://registry-1.docker.io/v2/${repo}/manifests/${tag}"
+  hdr="$(mktemp)" || return 1
+  if ! chmod 600 "$hdr" || ! printf 'Authorization: Bearer %s\n' "$token" > "$hdr"; then
+    rm -f "$hdr"
+    return 1
+  fi
+  if ! status="$(curl -sS --max-time 30 -o /dev/null -w '%{http_code}' \
+    -H "@${hdr}" -H "Accept: ${ACCEPT}" \
+    "https://registry-1.docker.io/v2/${repo}/manifests/${tag}")"; then
+    rm -f "$hdr"
+    return 1
+  fi
+  rm -f "$hdr"
+  printf '%s' "$status"
 }
 
 verify() {
   local repo="$1" tag="$2" attempts="${3:-10}" nap="${4:-30}" i status=000
+  if ! [[ "$attempts" =~ ^[1-9][0-9]{0,1}$ ]] || [ "$attempts" -gt 60 ]; then
+    echo "FAIL: invalid attempts '${attempts}' (must be an integer 1..60)" >&2
+    return 2
+  fi
+  if ! [[ "$nap" =~ ^(0|[1-9][0-9]{0,2})$ ]] || [ "$nap" -gt 300 ]; then
+    echo "FAIL: invalid sleep-seconds '${nap}' (must be an integer 0..300)" >&2
+    return 2
+  fi
+  LAST_STATUS=000
   for (( i = 1; i <= attempts; i++ )); do
-    # curl -w already prints 000 on a transport failure; only default when nothing was printed.
-    status="$(manifest_status "$repo" "$tag")" || status="${status:-000}"
+    status=000
+    if ! status="$(manifest_status "$repo" "$tag")"; then
+      status=000
+    fi
+    LAST_STATUS="$status"
     if [ "$status" = "200" ]; then
       echo "OK: ${repo}:${tag} is pullable from registry-1.docker.io (HTTP 200, attempt ${i}/${attempts})"
       return 0
@@ -62,9 +84,17 @@ if [ "${1:-}" = "--selftest" ]; then
     echo "the broken-chart publish it exists to prevent." >&2
     exit 1
   fi
+  if [ "$LAST_STATUS" != "404" ]; then
+    echo "SELFTEST FAILED: expected HTTP 404 for nonexistent tag, got HTTP ${LAST_STATUS}" >&2
+    exit 1
+  fi
   echo "== selftest: an unknown repository must be refused (expect FAIL below) =="
   if verify getbusbar/no-such-image-at-all 1.0.0 1 1; then
     echo "SELFTEST FAILED: an unknown repository was accepted." >&2
+    exit 1
+  fi
+  if [ "$LAST_STATUS" != "401" ] && [ "$LAST_STATUS" != "404" ]; then
+    echo "SELFTEST FAILED: expected HTTP 401/404 for unknown repository, got HTTP ${LAST_STATUS}" >&2
     exit 1
   fi
   echo

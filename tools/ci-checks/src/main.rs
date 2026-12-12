@@ -145,8 +145,13 @@ fn parse_semver(s: &str) -> Version {
 /// `version: X.Y.Z` (optionally quoted) at the start of a line.
 fn parse_version_line(line: &str) -> Option<(u64, u64, u64)> {
     let rest = line.strip_prefix("version:")?.trim();
-    let rest = rest.strip_prefix('"').unwrap_or(rest);
-    let rest = rest.strip_suffix('"').unwrap_or(rest);
+    let rest = if let Some(inner) = rest.strip_prefix('"') {
+        inner.strip_suffix('"')?
+    } else if let Some(inner) = rest.strip_prefix('\'') {
+        inner.strip_suffix('\'')?
+    } else {
+        rest
+    };
     let parts: Vec<&str> = rest.split('.').collect();
     if parts.len() != 3 {
         return None;
@@ -232,6 +237,11 @@ fn bump(path: &str, candidate: &str) {
         None => fail(&format!("could not find an 'appVersion:' line in {path}")),
     };
 
+    if candidate.contains('+') {
+        fail(&format!(
+            "candidate {candidate:?} contains build metadata ('+'), which is not a valid OCI image tag"
+        ));
+    }
     if parse_semver(candidate) <= parse_semver(&current_app_version) {
         println!(
             "appVersion {current_app_version} already >= candidate {candidate} \
@@ -270,8 +280,21 @@ fn bump(path: &str, candidate: &str) {
         );
     }
 
-    if let Err(e) = std::fs::write(path, out) {
-        fail(&format!("could not write {path}: {e}"));
+    let target = std::path::Path::new(path);
+    let tmp = target.with_extension(format!("yaml.tmp.{}", process::id()));
+    if let Err(e) = std::fs::write(&tmp, out) {
+        let _ = std::fs::remove_file(&tmp);
+        fail(&format!(
+            "could not write temporary file {}: {e}",
+            tmp.display()
+        ));
+    }
+    if let Ok(meta) = std::fs::metadata(target) {
+        let _ = std::fs::set_permissions(&tmp, meta.permissions());
+    }
+    if let Err(e) = std::fs::rename(&tmp, target) {
+        let _ = std::fs::remove_file(&tmp);
+        fail(&format!("could not replace {path}: {e}"));
     }
     println!(
         "chart version {major}.{minor}.{patch} -> {new_version}, \
