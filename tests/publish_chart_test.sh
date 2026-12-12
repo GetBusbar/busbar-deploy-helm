@@ -6,7 +6,7 @@ set -u
 root=$(cd "$(dirname "$0")/.." && pwd)
 script=$root/scripts/ci/publish_chart.sh
 ci=$root/.gitlab-ci.yml
-version=$(sed -n 's/^version:[[:space:]]*//p' "$root/charts/busbar/Chart.yaml" | head -n 1)
+version=$(sed -n 's/^version:[[:space:]]*//p' "$root/charts/busbar/Chart.yaml" | head -n 1 | sed -E 's/^"(.*)"$/\1/; s/^'\''(.*)'\''$/\1/')
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 fails=0
@@ -105,7 +105,9 @@ esac
 if [ "$method" = PUT ]; then
   grep -Fq "Bearer $BUSBAR_DL_TOKEN" "$hdr" || { echo "stubcurl: no bearer on the PUT" >&2; exit 22; }
   [ ! -e "$f" ] || [ "$name" = index.yaml ] || exit 22 # only the index is replaceable, as at the Worker
-  cp "$data" "$f"; echo "$name" >> "$STORE/.puts"; exit 0
+  cp "$data" "$f"; echo "$name" >> "$STORE/.puts"
+  [ -z "$wout" ] || printf '%s' "200"
+  exit 0
 fi
 if [ -f "$f" ]; then code=200; [ -z "$out" ] || cp "$f" "$out"; else code=404; fi
 [ -z "$wout" ] || printf '%s' "$code"

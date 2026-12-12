@@ -28,14 +28,19 @@ printf '%s\n' "$version" | grep -Eq '^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9]
   || fail "refusing: tag '$tag' is not chart-vX.Y.Z"
 
 root=$(git rev-parse --show-toplevel)
-chart_version=$(sed -n 's/^version:[[:space:]]*//p' "$root/charts/busbar/Chart.yaml" | head -n 1)
+chart_version=$(sed -n 's/^version:[[:space:]]*//p' "$root/charts/busbar/Chart.yaml" | head -n 1 | sed -E 's/^"(.*)"$/\1/; s/^'\''(.*)'\''$/\1/')
 [ "$chart_version" = "$version" ] || fail "refusing: tag says $version but charts/busbar/Chart.yaml says '$chart_version'"
 
 remote=${PUBLISH_REMOTE:-origin}
 if [ -n "${CI_JOB_TOKEN:-}" ]; then
-  # The token goes in an environment-supplied header, never in argv or a URL.
-  auth=$(printf 'gitlab-ci-token:%s' "$CI_JOB_TOKEN" | base64 | tr -d '\n')
-  export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=http.extraHeader GIT_CONFIG_VALUE_0="Authorization: Basic $auth"
+  # Scope the job token header strictly to the target HTTP(S) remote URL, never globally or in argv.
+  remote_url=$(git -C "$root" remote get-url "$remote" 2>/dev/null || true)
+  case "$remote_url" in
+    http://*|https://*)
+      auth=$(printf 'gitlab-ci-token:%s' "$CI_JOB_TOKEN" | base64 | tr -d '\n')
+      export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0="http.$remote_url.extraHeader" GIT_CONFIG_VALUE_0="Authorization: Basic $auth"
+      ;;
+  esac
 fi
 git -C "$root" fetch --quiet "$remote" "+refs/heads/main:refs/remotes/$remote/main"
 git -C "$root" merge-base --is-ancestor HEAD "refs/remotes/$remote/main" \
@@ -55,9 +60,15 @@ chmod 600 "$out/auth"
 # put <name> <file>: one write-once PUT with its sha256 (R2 checks the body against it).
 put() {
   sum=$(shasum -a 256 "$2" | cut -d' ' -f1)
-  "$curl" --fail --silent --show-error -X PUT -H "@$out/auth" -H "x-busbar-sha256: $sum" \
-    -H 'content-type: application/octet-stream' --data-binary "@$2" "$upload/$1" >/dev/null \
-    || fail "upload of $1 failed"
+  put_rc=0
+  put_code=$("$curl" --fail --silent --show-error --output /dev/null --write-out '%{http_code}' \
+    -X PUT -H "@$out/auth" -H "x-busbar-sha256: $sum" \
+    -H 'content-type: application/octet-stream' --data-binary "@$2" "$upload/$1") || put_rc=$?
+  [ "$put_rc" -eq 0 ] || fail "upload of $1 failed (curl exit $put_rc, HTTP ${put_code:-000})"
+  case "$put_code" in
+    2??) ;;
+    *) fail "upload of $1 returned unexpected HTTP $put_code" ;;
+  esac
 }
 # status <url>: the HTTP status of a GET (000 when unreachable).
 status() { "$curl" --silent --output /dev/null --write-out '%{http_code}' --location "$1" 2>/dev/null || true; }
@@ -68,7 +79,9 @@ helm package "$root/charts/busbar" --destination "$out" >/dev/null
 [ "$(status "$base/busbar-$version.tgz")" != "200" ] || fail "refusing: chart $version is already published"
 
 mkdir "$out/pkg" "$out/old"
-code=$("$curl" --silent --output "$out/old/index.yaml" --write-out '%{http_code}' --location "$base/index.yaml" 2>/dev/null || true)
+curl_rc=0
+code=$("$curl" --silent --output "$out/old/index.yaml" --write-out '%{http_code}' --location "$base/index.yaml" 2>/dev/null) || curl_rc=$?
+[ "$curl_rc" -eq 0 ] || fail "cannot read $base/index.yaml (curl exit $curl_rc, HTTP ${code:-000})"
 case "$code" in
   200) ;;
   404)
