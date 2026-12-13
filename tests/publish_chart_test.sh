@@ -288,13 +288,20 @@ case "$url" in
   https://auth.docker.io/*) printf '%s\n' '{"token":"test-token"}' ;;
   */manifests/*)
     case "$url" in
+      */sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa)
+        if [ "${REGISTRY_INDEX:-}" = missing-child ]; then
+          printf '404'
+          exit 0
+        fi ;;
+      */sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb) ;;
+      */sha256:*) exit 7 ;;
       */single)
         printf '%s\n' '{"schemaVersion":2,"layers":[],"config":{"digest":"sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}}' > "$out" ;;
       *)
         amd='{"mediaType":"application/vnd.oci.image.manifest.v1+json","digest":"sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","platform":{"os":"linux","architecture":"amd64"}}'
         arm='{"mediaType":"application/vnd.oci.image.manifest.v1+json","digest":"sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","platform":{"os":"linux","architecture":"arm64"}}'
         case "${REGISTRY_INDEX:-${url##*/}}" in
-          both) manifests="$amd,$arm" ;;
+          both|missing-child) manifests="$amd,$arm" ;;
           arm64) manifests=$arm ;;
           *) manifests=$amd ;;
         esac
@@ -328,6 +335,12 @@ if command -v helm >/dev/null 2>&1; then
   t "e2e real verifier reports the missing platform" has "$tmp/publish.log" "HTTP 200/platform-mismatch"
   t "e2e publisher reports default image verification failure" has "$tmp/publish.log" "default image verification failed"
   t "e2e publisher makes no chart repository requests" test ! -e "$tmp/store/.requests"
+
+  out=$(publish VERIFY_IMAGE_BIN= REGISTRY="$registry" REGISTRY_INDEX=missing-child PATH="$tmp/no-wait:$PATH"); rc=$?
+  printf '%s\n' "$out" > "$tmp/publish.log"
+  t "e2e real verifier rejects an index with an unavailable amd64 child" test "$rc" -ne 0
+  t "e2e real verifier reports the child manifest HTTP status" has "$tmp/publish.log" "HTTP 200/child-missing/404"
+  t "e2e missing child prevents chart repository requests" test ! -e "$tmp/store/.requests"
 
   out=$(publish VERIFY_IMAGE_BIN= REGISTRY="$registry" REGISTRY_INDEX=both); rc=$?
   [ "$rc" -eq 0 ] || printf '%s\n' "$out" | sed 's/^/  publish: /'

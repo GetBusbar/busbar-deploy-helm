@@ -4,6 +4,14 @@ templates:
 values:
   - ../ci/governance-values.yaml
 tests:
+  - it: lists both Secrets needed to expose admin mTLS
+    asserts:
+      - matchRegexRaw:
+          pattern: '--set service\.admin\.enabled=true --set adminTLS\.enabled=true'
+      - matchRegexRaw:
+          pattern: '--set adminTLS\.existingSecret=<server-tls-secret>'
+      - matchRegexRaw:
+          pattern: '--set adminTLS\.clientCASecret=<client-ca-secret>'
   - it: reports a paused transition without workload or connection instructions
     set:
       governance.workloadPaused: true

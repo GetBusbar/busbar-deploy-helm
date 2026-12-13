@@ -1,7 +1,7 @@
 apiVersion: v1
 kind: Pod
 metadata:
-  name: "{{ include "busbar.fullname" . }}-test-connection"
+  name: {{ printf "%s-test-connection" (include "busbar.fullname" .) | quote }}
   # Not the selector labels: the Deployment's selector is also the HPA's pod
   # selector, and this curl pod (no CPU request) would stall CPU autoscaling.
   labels:

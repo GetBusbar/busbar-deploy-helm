@@ -62,7 +62,7 @@ flipped back to true.
 apiVersion: v1
 kind: ConfigMap
 metadata:
-  name: {{ include "busbar.fullname" . }}
+  name: {{ include "busbar.fullname" . | quote }}
   labels:
     {{- include "busbar.labels" . | nindent 4 }}
 data:

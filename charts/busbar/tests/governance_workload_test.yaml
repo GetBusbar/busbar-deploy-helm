@@ -135,25 +135,42 @@ tests:
     asserts:
       - failedTemplate:
           errorPattern: governance mode switch requires governance.workloadPaused=true
-  - it: upgrades governance when the opposite Deployment name is absent
+  - it: upgrades the existing governance controller without checking workload pods
     template: statefulset.yaml
     release: *handoff-release
     kubernetesProvider:
-      scheme:
+      scheme: &handoff-scheme
         "apps/v1/Deployment":
           gvr:
             group: apps
             version: v1
             resource: deployments
           namespaced: true
+        "apps/v1/StatefulSet":
+          gvr:
+            group: apps
+            version: v1
+            resource: statefulsets
+          namespaced: true
+        "v1/Pod":
+          gvr:
+            version: v1
+            resource: pods
+          namespaced: true
       objects:
         - apiVersion: apps/v1
-          kind: Deployment
+          kind: StatefulSet
           metadata:
-            name: unrelated-deployment
+            name: handoff-busbar
+            namespace: handoff-test
+        - apiVersion: v1
+          kind: Pod
+          metadata:
+            name: handoff-busbar-0
             namespace: handoff-test
             labels:
               app.kubernetes.io/instance: handoff
+              app.kubernetes.io/name: busbar
     asserts:
       - hasDocuments:
           count: 1
@@ -180,11 +197,47 @@ tests:
     asserts:
       - failedTemplate:
           errorPattern: outgoing StatefulSet existing-governance
-  - it: resumes in stateless mode after the outgoing controller is gone
+  - it: blocks resume into governance while the previous Deployment pod is terminating
+    template: statefulset.yaml
+    release: *handoff-release
+    kubernetesProvider:
+      scheme: *handoff-scheme
+      objects:
+        - apiVersion: v1
+          kind: Pod
+          metadata:
+            name: handoff-busbar-86d8c-xtlrh
+            namespace: handoff-test
+            deletionTimestamp: "2026-01-01T00:00:00Z"
+            labels:
+              app.kubernetes.io/instance: handoff
+              app.kubernetes.io/name: busbar
+    asserts:
+      - failedTemplate:
+          errorPattern: workload handoff requires deletion of outgoing pod handoff-busbar-86d8c-xtlrh
+  - it: resumes in stateless mode after the outgoing workload is gone
     template: deployment.yaml
     release: *handoff-release
     set:
       governance.enabled: false
+    kubernetesProvider:
+      scheme: *handoff-scheme
+      objects:
+        - apiVersion: v1
+          kind: Pod
+          metadata:
+            name: another-release
+            namespace: handoff-test
+            labels:
+              app.kubernetes.io/instance: another-release
+              app.kubernetes.io/name: busbar
+        - apiVersion: v1
+          kind: Pod
+          metadata:
+            name: handoff-busbar-test-connection
+            namespace: handoff-test
+            labels:
+              app.kubernetes.io/instance: handoff
     asserts:
       - hasDocuments:
           count: 1
