@@ -115,23 +115,51 @@ When `governance.enabled=true`, busbar owns single-writer state, so the chart sw
 not supported.** Stateless (no governance) deployments use a Deployment and may scale out (HPA
 supported).
 
-To switch modes for an installed release, first upgrade the outgoing mode with
-`governance.workloadPaused=true`. Wait for its controller and all of its pods, including
-terminating pods, to disappear. Check the namespace with
-`kubectl get deployments,statefulsets,pods -l app.kubernetes.io/instance=<release>`.
-Then upgrade with the new mode and `governance.workloadPaused=false`. This handoff requires
-downtime. The live upgrade checks the outgoing controller and pod owners before rendering
-the incoming workload.
+Use staged upgrades for every mode change, including when reverting a mode change or
+returning to an older chart. The handoff requires downtime.
 
-Use the same pause and deletion check before rolling back across workload modes.
-Revisions that include the pre-rollback hook check the outgoing controller and pods.
-The hook uses a namespace-scoped ServiceAccount and list permissions. For revisions
-created before the hook was introduced, reapply the previous chart and values with
-`helm upgrade` after the pause and deletion check.
+1. Upgrade with the outgoing mode's values and a chart version that supports
+   `governance.workloadPaused=true`. Set that flag to remove the workload controllers.
+   Keep the outgoing naming values for this step.
+2. Wait for the outgoing controller and all of its pods, including terminating pods,
+   to disappear. Check with
+   `kubectl -n <namespace> get deployments,statefulsets,pods -l app.kubernetes.io/instance=<release>`.
+3. Use `helm upgrade` with the target chart version, target values, and
+   `governance.workloadPaused=false` if the target supports the flag.
 
-If a prior chart shortened an existing StatefulSet name to 52 characters, set
-`governance.statefulSetNameOverride` to the exact current StatefulSet name before upgrading.
-Keep the override on subsequent upgrades to retain the existing PVC identity.
+On a live resume or upgrade, the chart issues one namespaced `get` in the `apps` API
+group for the exact opposite controller. Entering governance checks the Deployment
+name from `busbar.fullname`. Entering stateless mode checks the StatefulSet name from
+`busbar.statefulSetName`. The Helm identity needs `get` on `deployments` or
+`statefulsets` respectively, with `resourceNames` scoped to that name if desired.
+The render check needs no namespace-wide list permissions. It rejects an existing
+opposite controller before making changes. The operator must confirm pod termination
+in step 2 and use the original names for that check, especially if naming values
+change or the target chart predates the guard. Helm rollback uses stored manifests,
+so use the staged upgrade for cross-mode reversions.
+
+If a historical pre-rollback hook left the release in `pending-rollback`, use
+`helm history` to identify an existing paused revision, then recover with
+`helm rollback <release> <paused-revision> -n <namespace> --no-hooks --wait`.
+Confirm that all outgoing pods have terminated before continuing at step 3. If
+there is no paused revision, quiesce the current workload first by disabling any
+HPA, scaling the outgoing controller to zero, and waiting for its pods to exit.
+Recover Helm state by rolling back to the last known-good revision of that same
+mode with `--no-hooks`, then start the staged upgrade at step 1. That recovery can
+restart the outgoing workload. `helm upgrade --cleanup-on-fail` can clean up newly
+created resources after an upgrade failure once the release is out of the pending
+state.
+
+To retain an existing StatefulSet and its PVC identity, set
+`governance.statefulSetNameOverride` to its exact name before upgrading if the
+generated name would change. The override must be a DNS label of at most 52 characters.
+
+Generated Service names include a hash when their workload name needs shortening or
+normalization. To keep an existing Service name, set `service.data.nameOverride`,
+`service.admin.nameOverride`, or `service.headless.nameOverride` to the full current
+Service name, including its suffix. Set the headless override before upgrading an
+existing StatefulSet when its Service name would change so its immutable
+`spec.serviceName` retains the existing value.
 
 For a durable plugin that accepts `config.store.settings.db_path`, point the database file
 inside `governance.persistence.mountPath`. For example, use `/data` as the mount path

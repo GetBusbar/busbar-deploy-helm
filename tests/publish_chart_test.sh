@@ -82,6 +82,11 @@ t "docs redirect page: link and canonical"      has "$root/docs/index.html" 'rel
 stub=$tmp/stubcurl
 cat > "$stub" <<'STUB'
 #!/bin/sh
+for arg do
+  case "$arg" in
+    https://auth.docker.io/*|https://registry-1.docker.io/*) exec "$REGISTRY" "$@" ;;
+  esac
+done
 [ "$1" = --disable ] || exit 2
 shift
 method=GET out= wout= data= hdr= digest= connection= transfer=
@@ -157,6 +162,7 @@ else
     cp -R "$root/charts" "$tmp/work/charts"
     rm -rf "$tmp/work/charts/busbar/tests"
     cp "$script" "$tmp/work/scripts/ci/"
+    cp "$root/scripts/ci/verify-image.sh" "$tmp/work/scripts/ci/"
     # One backfillable old chart, as the real docs/index.yaml has (its bytes and digest are the stub's).
     printf 'old chart bytes' > "$tmp/gh/busbar-0.2.10.tgz"
     dg=$(shasum -a 256 "$tmp/gh/busbar-0.2.10.tgz" | cut -d' ' -f1)
@@ -222,6 +228,18 @@ else
   t "e2e leaves the index unchanged after invalid recovery" cmp -s "$tmp/previous-index" "$tmp/store/index.yaml"
   cp "$tmp/stored-archive" "$tmp/store/busbar-$version.tgz"
 
+  template=$tmp/work/charts/busbar/templates/deployment.yaml
+  cp "$template" "$tmp/original-template"
+  printf '\n{{/* Changed template, same chart version and image. */}}\n' >> "$template"
+  out=$(publish); rc=$?
+  printf '%s\n' "$out" > "$tmp/publish.log"
+  t "e2e refuses retry with different chart contents" test "$rc" -ne 0
+  t "e2e reports a stored archive conflict" has "$tmp/publish.log" \
+    "stored archive busbar-$version.tgz contents differ from packaged chart"
+  t "e2e leaves the index unchanged after conflict" cmp -s "$tmp/previous-index" "$tmp/store/index.yaml"
+  t "e2e leaves the stored archive unchanged after conflict" cmp -s "$tmp/stored-archive" "$tmp/store/busbar-$version.tgz"
+  cp "$tmp/original-template" "$template"
+
   out=$(publish); rc=$?
   [ "$rc" -eq 0 ] || printf '%s\n' "$out" | sed 's/^/  publish: /'
   t "e2e interrupted publish recovers" test "$rc" -eq 0
@@ -273,11 +291,14 @@ case "$url" in
       */single)
         printf '%s\n' '{"schemaVersion":2,"layers":[],"config":{"digest":"sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}}' > "$out" ;;
       *)
-        case "$url" in
-          */both) arm=',{"mediaType":"application/vnd.oci.image.manifest.v1+json","digest":"sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","platform":{"os":"linux","architecture":"arm64"}}' ;;
-          *) arm= ;;
+        amd='{"mediaType":"application/vnd.oci.image.manifest.v1+json","digest":"sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","platform":{"os":"linux","architecture":"amd64"}}'
+        arm='{"mediaType":"application/vnd.oci.image.manifest.v1+json","digest":"sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","platform":{"os":"linux","architecture":"arm64"}}'
+        case "${REGISTRY_INDEX:-${url##*/}}" in
+          both) manifests="$amd,$arm" ;;
+          arm64) manifests=$arm ;;
+          *) manifests=$amd ;;
         esac
-        printf '%s%s%s\n' '{"schemaVersion":2,"manifests":[{"mediaType":"application/vnd.oci.image.manifest.v1+json","digest":"sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","platform":{"os":"linux","architecture":"amd64"}}' "$arm" ']}' > "$out" ;;
+        printf '{"schemaVersion":2,"manifests":[%s]}\n' "$manifests" > "$out" ;;
     esac
     printf '200' ;;
   */blobs/*) printf '%s\n' '{"os":"linux","architecture":"amd64"}' > "$out" ;;
@@ -294,6 +315,26 @@ printf '%s\n' "$out" > "$tmp/verify.log"
 t "image verifier rejects HTTP 200 with a missing platform" test "$rc" -ne 0
 t "image verifier reports the platform mismatch" has "$tmp/verify.log" platform-mismatch
 t "image verifier reads the platform from single-manifest image config" verify_registry linux/amd64 single
+
+if command -v helm >/dev/null 2>&1; then
+  setup
+  # Skip the verifier's retry delays while keeping its production entry point.
+  mkdir "$tmp/no-wait"
+  printf '#!/bin/sh\nexit 0\n' > "$tmp/no-wait/sleep"
+  chmod +x "$tmp/no-wait/sleep"
+  out=$(publish VERIFY_IMAGE_BIN= REGISTRY="$registry" REGISTRY_INDEX=arm64 PATH="$tmp/no-wait:$PATH"); rc=$?
+  printf '%s\n' "$out" > "$tmp/publish.log"
+  t "e2e real verifier rejects an arm64-only HTTP 200 index" test "$rc" -ne 0
+  t "e2e real verifier reports the missing platform" has "$tmp/publish.log" "HTTP 200/platform-mismatch"
+  t "e2e publisher reports default image verification failure" has "$tmp/publish.log" "default image verification failed"
+  t "e2e publisher makes no chart repository requests" test ! -e "$tmp/store/.requests"
+
+  out=$(publish VERIFY_IMAGE_BIN= REGISTRY="$registry" REGISTRY_INDEX=both); rc=$?
+  [ "$rc" -eq 0 ] || printf '%s\n' "$out" | sed 's/^/  publish: /'
+  t "e2e real verifier permits publication with both platforms" test "$rc" -eq 0
+  t "e2e publisher uploads the multi-arch chart" test -f "$tmp/store/busbar-$version.tgz"
+  t "e2e publisher indexes the multi-arch chart" has "$tmp/store/index.yaml" "version: $version"
+fi
 
 [ $fails -eq 0 ] || { echo "$fails failure(s)"; exit 1; }
 echo "all passed"

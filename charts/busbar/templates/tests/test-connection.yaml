@@ -5,10 +5,10 @@ metadata:
   # Not the selector labels: the Deployment's selector is also the HPA's pod
   # selector, and this curl pod (no CPU request) would stall CPU autoscaling.
   labels:
-    helm.sh/chart: {{ include "busbar.chart" . }}
-    app.kubernetes.io/instance: {{ .Release.Name }}
+    helm.sh/chart: {{ include "busbar.chart" . | quote }}
+    app.kubernetes.io/instance: {{ .Release.Name | quote }}
     app.kubernetes.io/component: test
-    app.kubernetes.io/managed-by: {{ .Release.Service }}
+    app.kubernetes.io/managed-by: {{ .Release.Service | quote }}
   annotations:
     "helm.sh/hook": test
     "helm.sh/hook-delete-policy": before-hook-creation,hook-succeeded

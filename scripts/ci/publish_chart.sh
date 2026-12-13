@@ -12,7 +12,7 @@
 # release assets): each is fetched from its release URL, checked against the index digest, uploaded once, and its
 # index entry is rewritten to the R2 URL, so the new repository carries every release.
 #
-# Needs: helm, curl, git and jq on PATH; BUSBAR_DL_TOKEN.
+# Needs: helm, curl, git, jq, tar and shasum on PATH; BUSBAR_DL_TOKEN.
 # HELM_REPO_URL, HELM_UPLOAD_URL, CURL and VERIFY_IMAGE_BIN support the test harness.
 set -eu
 
@@ -108,6 +108,19 @@ archive_image() {
   printf '%s:%s\n' "$image_repo" "$image_tag"
 }
 
+# Hash extracted file contents and paths in a stable order. Tar ordering and
+# metadata can differ when the same chart is packaged again.
+archive_manifest() (
+  mkdir "$2" || exit 1
+  tar -xzf "$1" -C "$2" || exit 1
+  cd "$2" || exit 1
+  find . -type f -print > "$2.paths" || exit 1
+  LC_ALL=C sort "$2.paths" > "$2.sorted" || exit 1
+  while IFS= read -r path; do
+    shasum -a 256 "$path" || exit 1
+  done < "$2.sorted"
+)
+
 helm package "$root/charts/busbar" --destination "$out" >/dev/null
 [ -f "$out/busbar-$version.tgz" ] || fail "helm package did not produce busbar-$version.tgz"
 
@@ -130,8 +143,12 @@ archive_status=$(status "$base/$archive") || exit 1
 if [ "$archive_status" = 200 ]; then
   stored_status=$(read_status --output "$out/pkg/$archive" "$base/$archive") || exit 1
   [ "$stored_status" = 200 ] || fail "stored archive $archive disappeared during recovery"
-  stored_image=$(archive_image "$out/pkg/$archive") || exit 1
-  [ "$stored_image" = "$image" ] || fail "stored archive $archive has a different default image ($stored_image)"
+  archive_manifest "$out/$archive" "$out/candidate" > "$out/candidate.manifest" \
+    || fail "cannot read packaged chart $archive"
+  archive_manifest "$out/pkg/$archive" "$out/stored" > "$out/stored.manifest" \
+    || fail "cannot read stored archive $archive"
+  cmp -s "$out/candidate.manifest" "$out/stored.manifest" \
+    || fail "stored archive $archive contents differ from packaged chart"
 else
   mv "$out/$archive" "$out/pkg/"
 fi

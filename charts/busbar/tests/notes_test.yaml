@@ -4,6 +4,14 @@ templates:
 values:
   - ../ci/governance-values.yaml
 tests:
+  - it: reports a paused transition without workload or connection instructions
+    set:
+      governance.workloadPaused: true
+    asserts:
+      - matchRegexRaw:
+          pattern: 'workload is paused for a mode transition'
+      - notMatchRegexRaw:
+          pattern: 'StatefulSet|Deployment|port-forward|helm test'
   - it: reports the store module from config.store when the user supplies it
     set:
       config.store.module: sqlite

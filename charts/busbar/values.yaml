@@ -254,6 +254,8 @@ governance:
 
 service:
   data:
+    # -- Exact existing Service name to retain during an upgrade.
+    nameOverride: ""
     # -- Data plane Service type.
     type: ClusterIP
     # -- Data plane Service port (maps to container 8080).
@@ -261,6 +263,8 @@ service:
     # -- Data plane Service annotations.
     annotations: {}
   admin:
+    # -- Exact existing Service name to retain during an upgrade.
+    nameOverride: ""
     # -- Expose the admin plane via a Service. DEFAULT false: the admin plane
     # stays on loopback and the gateway always boots. Setting this true REQUIRES
     # adminTLS.enabled=true (the chart enforces this and
@@ -270,6 +274,9 @@ service:
     type: ClusterIP
     # -- Admin Service port (maps to container 8081).
     port: 8081
+  headless:
+    # -- Exact existing headless Service name to retain during an upgrade.
+    nameOverride: ""
 
 adminTLS:
   # -- Terminate mTLS on the admin listener. Satisfies the non-loopback admin

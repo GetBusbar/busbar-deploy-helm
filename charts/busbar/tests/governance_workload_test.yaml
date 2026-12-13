@@ -46,6 +46,14 @@ tests:
       - matchRegex:
           path: metadata.name
           pattern: '^a{41}-[a-f0-9]{10}$'
+  - it: renders a DNS-label StatefulSet name for a dotted release
+    template: statefulset.yaml
+    release:
+      name: team.prod
+    asserts:
+      - matchRegex:
+          path: metadata.name
+          pattern: '^team-prod-busbar-[a-f0-9]{10}$'
   - it: renders no Deployment for governance
     template: deployment.yaml
     asserts:
@@ -66,6 +74,13 @@ tests:
       - equal:
           path: metadata.name
           value: existing-governance
+  - it: rejects a dotted StatefulSet name override
+    template: statefulset.yaml
+    set:
+      governance.statefulSetNameOverride: existing.governance
+    asserts:
+      - failedTemplate:
+          errorPattern: statefulSetNameOverride
   - it: mounts the PVC independently of the chart-generated dbPath
     template: statefulset.yaml
     set:
@@ -90,6 +105,8 @@ tests:
           errorPattern: store.settings.db_path
   - it: removes the outgoing StatefulSet while paused
     template: statefulset.yaml
+    release:
+      upgrade: true
     set:
       governance.workloadPaused: true
     asserts:
@@ -97,7 +114,7 @@ tests:
           count: 0
   - it: blocks a switch to governance while the outgoing Deployment exists
     template: statefulset.yaml
-    release:
+    release: &handoff-release
       name: handoff
       namespace: handoff-test
       upgrade: true
@@ -115,8 +132,59 @@ tests:
           metadata:
             name: handoff-busbar
             namespace: handoff-test
-            labels:
-              app.kubernetes.io/instance: handoff
     asserts:
       - failedTemplate:
           errorPattern: governance mode switch requires governance.workloadPaused=true
+  - it: upgrades governance when the opposite Deployment name is absent
+    template: statefulset.yaml
+    release: *handoff-release
+    kubernetesProvider:
+      scheme:
+        "apps/v1/Deployment":
+          gvr:
+            group: apps
+            version: v1
+            resource: deployments
+          namespaced: true
+      objects:
+        - apiVersion: apps/v1
+          kind: Deployment
+          metadata:
+            name: unrelated-deployment
+            namespace: handoff-test
+            labels:
+              app.kubernetes.io/instance: handoff
+    asserts:
+      - hasDocuments:
+          count: 1
+  - it: blocks a switch to stateless while the overridden StatefulSet exists
+    template: deployment.yaml
+    release: *handoff-release
+    set:
+      governance.enabled: false
+      governance.statefulSetNameOverride: existing-governance
+    kubernetesProvider:
+      scheme:
+        "apps/v1/StatefulSet":
+          gvr:
+            group: apps
+            version: v1
+            resource: statefulsets
+          namespaced: true
+      objects:
+        - apiVersion: apps/v1
+          kind: StatefulSet
+          metadata:
+            name: existing-governance
+            namespace: handoff-test
+    asserts:
+      - failedTemplate:
+          errorPattern: outgoing StatefulSet existing-governance
+  - it: resumes in stateless mode after the outgoing controller is gone
+    template: deployment.yaml
+    release: *handoff-release
+    set:
+      governance.enabled: false
+    asserts:
+      - hasDocuments:
+          count: 1
