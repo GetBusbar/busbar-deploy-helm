@@ -1,4 +1,12 @@
 {{- if .Values.ingress.enabled -}}
+{{- if not .Values.ingress.hosts -}}
+{{- fail "ingress.enabled=true requires at least one ingress.hosts rule" -}}
+{{- end -}}
+{{- range .Values.ingress.hosts -}}
+{{- if not .paths -}}
+{{- fail "each ingress.hosts rule requires at least one path" -}}
+{{- end -}}
+{{- end -}}
 {{- $fullName := include "busbar.fullname" . -}}
 {{- $dataServiceName := include "busbar.serviceName" (dict "root" . "suffix" "-data") -}}
 {{- $svcPort := .Values.service.data.port -}}
@@ -26,7 +34,7 @@ spec:
       http:
         paths:
           {{- range .paths }}
-          - path: {{ .path }}
+          - path: {{ .path | quote }}
             pathType: {{ .pathType | default "Prefix" }}
             backend:
               service:

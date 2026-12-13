@@ -1,0 +1,97 @@
+{{- if not .Values.governance.workloadPaused }}
+{{- $identity := include "busbar.fullnameUntruncated" . }}
+{{- $name := printf "busbar-handoff-%s" ($identity | sha256sum | trunc 16) }}
+{{- $controller := ternary "deployments" "statefulsets" .Values.governance.enabled }}
+{{- $owner := ternary "ReplicaSet" "StatefulSet" .Values.governance.enabled }}
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: {{ $name }}
+  annotations:
+    helm.sh/hook: pre-rollback
+    helm.sh/hook-weight: "-3"
+    helm.sh/hook-delete-policy: before-hook-creation,hook-succeeded
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ $name }}
+  annotations:
+    helm.sh/hook: pre-rollback
+    helm.sh/hook-weight: "-2"
+    helm.sh/hook-delete-policy: before-hook-creation,hook-succeeded
+rules:
+  - apiGroups: ["apps"]
+    resources: [{{ $controller | quote }}]
+    verbs: ["list"]
+  - apiGroups: [""]
+    resources: ["pods"]
+    verbs: ["list"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ $name }}
+  annotations:
+    helm.sh/hook: pre-rollback
+    helm.sh/hook-weight: "-1"
+    helm.sh/hook-delete-policy: before-hook-creation,hook-succeeded
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: {{ $name }}
+subjects:
+  - kind: ServiceAccount
+    name: {{ $name }}
+    namespace: {{ .Release.Namespace | quote }}
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: {{ $name }}
+  annotations:
+    helm.sh/hook: pre-rollback
+    helm.sh/hook-output-log-policy: hook-failed
+    helm.sh/hook-delete-policy: before-hook-creation,hook-succeeded
+spec:
+  activeDeadlineSeconds: 90
+  backoffLimit: 0
+  ttlSecondsAfterFinished: 300
+  template:
+    spec:
+      serviceAccountName: {{ $name }}
+      restartPolicy: Never
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: check-handoff
+          image: curlimages/curl:8.11.0
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          command: ["/bin/sh", "-ec"]
+          args:
+            - |
+              token_dir=/var/run/secrets/kubernetes.io/serviceaccount
+              namespace=$(cat "$token_dir/namespace")
+              list() {
+                printf 'Authorization: Bearer %s\n' "$(cat "$token_dir/token")" |
+                  curl --disable --silent --show-error --fail --connect-timeout 5 --max-time 20 \
+                    --retry 3 --retry-all-errors --cacert "$token_dir/ca.crt" \
+                    --header @- --header 'Accept: application/json;as=PartialObjectMetadataList;g=meta.k8s.io;v=v1' \
+                    --get --data-urlencode 'labelSelector=app.kubernetes.io/instance={{ .Release.Name }}' \
+                    "https://kubernetes.default.svc$1"
+              }
+              controllers=$(list "/apis/apps/v1/namespaces/$namespace/{{ $controller }}")
+              pods=$(list "/api/v1/namespaces/$namespace/pods")
+              if ! printf '%s' "$controllers" | tr -d '[:space:]' | grep -Eq '"items":\[\][,}]' ||
+                printf '%s' "$pods" | tr -d '[:space:]' | grep -Fq '"kind":"{{ $owner }}"'; then
+                echo "Pause the outgoing workload with governance.workloadPaused=true and wait for its controller and pods to be deleted before rolling back." >&2
+                exit 1
+              fi
+{{- end }}

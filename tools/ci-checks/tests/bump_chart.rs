@@ -191,6 +191,99 @@ fn malformed_candidates_refused_and_not_written() {
     }
 }
 
+#[test]
+fn newer_tags_must_follow_oci_grammar() {
+    let before = "version: 0.3.0\nappVersion: \"1.6.0\"\n";
+    let oversized = format!("1.6.1-{}", "a".repeat(123));
+    for candidate in ["1.6.1+build.7", oversized.as_str()] {
+        let (out, after) = run_file("invalidtag", before, candidate);
+        assert_ne!(out.status, 0, "{candidate}");
+        assert!(out.stderr.contains("not a valid OCI image tag"));
+        assert_eq!(after, before, "{candidate}");
+    }
+    let limit = format!("1.6.1-{}", "a".repeat(122));
+    let (out, after) = run_file("taglimit", before, &limit);
+    assert_eq!(out.status, 0);
+    assert!(after.contains(&format!("appVersion: \"{limit}\"")));
+}
+
+#[test]
+fn bump_preserves_crlf_and_the_unterminated_last_line() {
+    let before = concat!(
+        "version: 0.3.1\r\n",
+        "appVersion: \"1.6.0\"\r\n",
+        "annotations:\r\n",
+        "  artifacthub.io/images: |\r\n",
+        "    - name: busbar\r\n",
+        "      image: getbusbar/busbar:1.6.0"
+    );
+    let (out, after) = run_file("crlf", before, "1.6.1");
+    assert_eq!(out.status, 0);
+    assert_eq!(out.stderr, "");
+    let expected = before.replace("0.3.1", "0.3.2").replace("1.6.0", "1.6.1");
+    assert_eq!(after, expected);
+}
+
+#[cfg(unix)]
+#[test]
+fn unix_paths_may_have_non_unicode_bytes_but_versions_may_not() {
+    use std::ffi::OsString;
+    use std::os::unix::ffi::OsStringExt;
+
+    let invalid = OsString::from_vec(vec![0xff]);
+    let dir = std::env::temp_dir().join(format!("bump-path-test-{}", std::process::id()));
+    fs::create_dir_all(&dir).unwrap();
+    let path = dir.join(&invalid);
+    let before = "version: 0.3.0\nappVersion: \"1.6.0\"\n";
+    fs::write(&path, before).unwrap();
+    let malformed = Command::new(env!("CARGO_BIN_EXE_bump-chart"))
+        .arg(&path)
+        .arg(&invalid)
+        .output()
+        .unwrap();
+    assert_eq!(malformed.status.code(), Some(2));
+    assert!(String::from_utf8_lossy(&malformed.stderr).contains("valid Unicode"));
+    assert_eq!(fs::read_to_string(&path).unwrap(), before);
+    let valid = Command::new(env!("CARGO_BIN_EXE_bump-chart"))
+        .arg(&path)
+        .arg("1.6.1")
+        .output()
+        .unwrap();
+    assert!(valid.status.success());
+    assert!(fs::read_to_string(&path).unwrap().contains("1.6.1"));
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn bump_waits_for_the_target_lock_before_reading() {
+    use std::fs::File;
+    use std::time::Duration;
+
+    let dir = std::env::temp_dir().join(format!("bump-lock-test-{}", std::process::id()));
+    fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("Chart.yaml");
+    fs::write(&path, "version: 0.3.0\nappVersion: \"1.6.0\"\n").unwrap();
+    let lock = File::create(dir.join("Chart.yaml.bump-lock")).unwrap();
+    lock.lock().unwrap();
+    let mut waiting = Command::new(env!("CARGO_BIN_EXE_bump-chart"))
+        .arg(&path)
+        .arg("1.6.1")
+        .spawn()
+        .unwrap();
+    std::thread::sleep(Duration::from_millis(100));
+    let completed_without_lock = waiting.try_wait().unwrap();
+    // Simulate a newer invocation completing while it still holds the lock.
+    let newer = "version: 0.3.1\nappVersion: \"1.6.2\"\n";
+    fs::write(&path, newer).unwrap();
+    drop(lock);
+    let status = waiting.wait().unwrap();
+    let after = fs::read_to_string(&path).unwrap();
+    fs::remove_dir_all(dir).unwrap();
+    assert!(completed_without_lock.is_none());
+    assert!(status.success());
+    assert_eq!(after, newer);
+}
+
 // --- error paths
 
 #[test]

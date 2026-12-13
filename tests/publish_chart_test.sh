@@ -78,24 +78,36 @@ t "docs redirect page: link and canonical"      has "$root/docs/index.html" 'rel
 
 # --- end to end against a stub curl standing in for the site Worker and GitHub
 # The stub serves GET <repo>/<name> from $STORE, accepts one write-once PUT <upload>/<name> into it (409 if present),
-# serves GitHub release URLs from $GH, and checks that the PUT carried the bearer header.
+# serves GitHub release URLs from $GH, and checks the PUT bearer header and body digest.
 stub=$tmp/stubcurl
 cat > "$stub" <<'STUB'
 #!/bin/sh
-method=GET out= wout= data= hdr=
+[ "$1" = --disable ] || exit 2
+shift
+method=GET out= wout= data= hdr= digest= connection= transfer=
 while [ $# -gt 0 ]; do
   case "$1" in
     -X) method=$2; shift ;;
+    --head) method=HEAD ;;
+    --connect-timeout) connection=$2; shift ;;
+    --max-time) transfer=$2; shift ;;
     --output|-o) out=$2; shift ;;
     --write-out) wout=$2; shift ;;
     --data-binary) data=${2#@}; shift ;;
-    -H) case "$2" in @*) hdr=${2#@} ;; esac; shift ;;
+    -H)
+      case "$2" in
+        @*) hdr=${2#@} ;;
+        'x-busbar-sha256: '*) digest=${2#*: } ;;
+      esac
+      shift ;;
     -*) ;;
     *) url=$1 ;;
   esac
   shift
 done
+[ -n "$connection" ] && [ -n "$transfer" ] || exit 2
 name=${url##*/}
+printf '%s %s\n' "$method" "$name" >> "$STORE/.requests"
 case "$url" in
   https://github.com/*) f=$GH/$name ;;
   http://r2.test/helm/*) f=$STORE/$name ;;
@@ -104,17 +116,34 @@ case "$url" in
 esac
 if [ "$method" = PUT ]; then
   grep -Fq "Bearer $BUSBAR_DL_TOKEN" "$hdr" || { echo "stubcurl: no bearer on the PUT" >&2; exit 22; }
+  actual=$(shasum -a 256 "$data" | cut -d' ' -f1)
+  [ -n "$digest" ] && [ "$digest" = "$actual" ] || { echo "stubcurl: bad body digest" >&2; exit 22; }
+  if [ "$name" = index.yaml ] && [ -n "${INDEX_PUT_STATUS:-}" ]; then
+    printf '%s' "$INDEX_PUT_STATUS"
+    exit 0
+  fi
   [ ! -e "$f" ] || [ "$name" = index.yaml ] || exit 22 # only the index is replaceable, as at the Worker
   cp "$data" "$f"; echo "$name" >> "$STORE/.puts"
   [ -z "$wout" ] || printf '%s' "200"
   exit 0
 fi
-if [ -f "$f" ]; then code=200; [ -z "$out" ] || cp "$f" "$out"; else code=404; fi
+code=404
+if [ -f "$f" ]; then
+  code=200
+  [ "$method" = HEAD ] || [ -z "$out" ] || cp "$f" "$out"
+fi
 [ -z "$wout" ] || printf '%s' "$code"
 [ "$code" = 200 ] || [ -n "$wout" ] || exit 22
 exit 0
 STUB
 chmod +x "$stub"
+verifier=$tmp/verify-image
+cat > "$verifier" <<'VERIFY'
+#!/bin/sh
+printf '%s %s\n' "$1" "$2" > "$STORE/.image"
+[ "${VERIFY_IMAGE_FAIL:-0}" = 0 ]
+VERIFY
+chmod +x "$verifier"
 
 if ! command -v helm >/dev/null 2>&1; then
   bad "helm is required for the end-to-end cases"
@@ -147,16 +176,27 @@ else
   }
   publish() { (cd "$tmp/work" && env -i PATH="$PATH" HOME="$tmp" $gitenv CI_COMMIT_TAG="chart-v$version" CI_COMMIT_REF_PROTECTED=true \
     BUSBAR_DL_TOKEN=tok CURL="$stub" STORE="$tmp/store" GH="$tmp/gh" HELM_REPO_URL=http://r2.test/helm HELM_UPLOAD_URL=http://r2.test/upload \
-    sh scripts/ci/publish_chart.sh 2>&1); }
+    VERIFY_IMAGE_BIN="$verifier" "$@" sh scripts/ci/publish_chart.sh 2>&1); }
 
   setup
+  out=$(publish VERIFY_IMAGE_FAIL=1); rc=$?
+  t "e2e refuses an unverified image" test "$rc" -ne 0
+  printf '%s\n' "$out" > "$tmp/publish.log"
+  t "e2e reports verification failure" has "$tmp/publish.log" "default image verification failed"
+  t "e2e passes the packaged default image to the verifier" has "$tmp/store/.image" \
+    "getbusbar/busbar $(sed -n 's/^appVersion: "\(.*\)"$/\1/p' "$root/charts/busbar/Chart.yaml")"
+  t "e2e no index, archive, or backfill requests before verification" test ! -e "$tmp/store/.requests"
+
+  setup
+  refs_before=$(git -C "$tmp/remote.git" for-each-ref --format='%(refname) %(objectname)')
   out=$(publish); rc=$?
   [ $rc -eq 0 ] || printf "%s\n" "$out" | sed "s/^/  publish: /"
   t "e2e first publish succeeds" test $rc -eq 0
   t "e2e uploads the chart" test -f "$tmp/store/busbar-$version.tgz"
   t "e2e backfills the GitHub chart" test -f "$tmp/store/busbar-0.2.10.tgz"
   t "e2e uploads the index last" sh -c "[ \"\$(tail -n 1 '$tmp/store/.puts')\" = index.yaml ]"
-  t "e2e pushes nothing to git" sh -c "! git -C '$tmp/remote.git' rev-parse -q --verify dev"
+  refs_after=$(git -C "$tmp/remote.git" for-each-ref --format='%(refname) %(objectname)')
+  t "e2e leaves every bare-remote ref unchanged" test "$refs_before" = "$refs_after"
   t "e2e index has the new url" has "$tmp/store/index.yaml" "http://r2.test/helm/busbar-$version.tgz"
   t "e2e index keeps 0.2.10 on the new host" has "$tmp/store/index.yaml" "http://r2.test/helm/busbar-0.2.10.tgz"
   t "e2e index has no github release url" lacks "$tmp/store/index.yaml" "releases/download"
@@ -164,12 +204,32 @@ else
   t "e2e refuses republish" sh -c "[ $rc -ne 0 ] && printf '%s' '$out' | grep -Fq 'already published'"
 
   # A later chart: the served index is the base and nothing is backfilled.
+  # The first attempt writes the archive but receives a redirect on the index PUT.
   setup
   cp "$tmp/gh/busbar-0.2.10.tgz" "$tmp/store/busbar-0.2.10.tgz"
   printf 'apiVersion: v1\nentries:\n  busbar:\n  - apiVersion: v2\n    name: busbar\n    urls:\n    - http://r2.test/helm/busbar-0.2.10.tgz\n    version: 0.2.10\n' > "$tmp/store/index.yaml"
+  cp "$tmp/store/index.yaml" "$tmp/previous-index"
+  out=$(publish INDEX_PUT_STATUS=302); rc=$?
+  printf '%s\n' "$out" > "$tmp/publish.log"
+  t "e2e rejects index upload redirect" test "$rc" -ne 0
+  t "e2e reports the index upload HTTP status" has "$tmp/publish.log" "upload of index.yaml returned unexpected HTTP 302"
+  t "e2e leaves the index unchanged after HTTP 302" cmp -s "$tmp/previous-index" "$tmp/store/index.yaml"
+  t "e2e stores the archive before the attempted index update" test -f "$tmp/store/busbar-$version.tgz"
+  cp "$tmp/store/busbar-$version.tgz" "$tmp/stored-archive"
+  printf 'invalid chart archive' > "$tmp/store/busbar-$version.tgz"
   out=$(publish); rc=$?
-  [ $rc -eq 0 ] || printf "%s\n" "$out" | sed "s/^/  publish: /"
-  t "e2e later publish succeeds" test $rc -eq 0
+  t "e2e rejects an invalid stored archive" test "$rc" -ne 0
+  t "e2e leaves the index unchanged after invalid recovery" cmp -s "$tmp/previous-index" "$tmp/store/index.yaml"
+  cp "$tmp/stored-archive" "$tmp/store/busbar-$version.tgz"
+
+  out=$(publish); rc=$?
+  [ "$rc" -eq 0 ] || printf '%s\n' "$out" | sed 's/^/  publish: /'
+  t "e2e interrupted publish recovers" test "$rc" -eq 0
+  t "e2e checks archive existence with HEAD" has "$tmp/store/.requests" "HEAD busbar-$version.tgz"
+  t "e2e downloads the stored archive on retry" has "$tmp/store/.requests" "GET busbar-$version.tgz"
+  t "e2e keeps the stored archive byte for byte" cmp -s "$tmp/stored-archive" "$tmp/store/busbar-$version.tgz"
+  stored_digest=$(shasum -a 256 "$tmp/stored-archive" | cut -d' ' -f1)
+  t "e2e indexes the digest of the stored archive" has "$tmp/store/index.yaml" "digest: $stored_digest"
   t "e2e later publish puts only chart and index" sh -c "[ \"\$(tr '\n' ' ' < '$tmp/store/.puts')\" = 'busbar-$version.tgz index.yaml ' ]"
   t "e2e index keeps the earlier entry" has "$tmp/store/index.yaml" "version: 0.2.10"
 
@@ -190,6 +250,50 @@ else
   out=$(publish); rc=$?
   t "e2e refuses a tag not on main" sh -c "[ $rc -ne 0 ] && printf '%s' '$out' | grep -Fq main"
 fi
+
+# Registry fixtures exercise the real verifier without a Docker Hub dependency.
+registry=$tmp/registry
+cat > "$registry" <<'REGISTRY'
+#!/bin/sh
+[ "$1" = --disable ] || exit 2
+shift
+out=
+while [ "$#" -gt 0 ]; do
+  case "$1" in
+    -o) out=$2; shift ;;
+    -w|-H|--connect-timeout|--max-time) shift ;;
+    https://*) url=$1 ;;
+  esac
+  shift
+done
+case "$url" in
+  https://auth.docker.io/*) printf '%s\n' '{"token":"test-token"}' ;;
+  */manifests/*)
+    case "$url" in
+      */single)
+        printf '%s\n' '{"schemaVersion":2,"layers":[],"config":{"digest":"sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}}' > "$out" ;;
+      *)
+        case "$url" in
+          */both) arm=',{"mediaType":"application/vnd.oci.image.manifest.v1+json","digest":"sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","platform":{"os":"linux","architecture":"arm64"}}' ;;
+          *) arm= ;;
+        esac
+        printf '%s%s%s\n' '{"schemaVersion":2,"manifests":[{"mediaType":"application/vnd.oci.image.manifest.v1+json","digest":"sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","platform":{"os":"linux","architecture":"amd64"}}' "$arm" ']}' > "$out" ;;
+    esac
+    printf '200' ;;
+  */blobs/*) printf '%s\n' '{"os":"linux","architecture":"amd64"}' > "$out" ;;
+  *) exit 7 ;;
+esac
+REGISTRY
+chmod +x "$registry"
+verify_registry() {
+  EXPECTED_PLATFORMS="$1" CURL="$registry" "$root/scripts/ci/verify-image.sh" getbusbar/busbar "$2" 1 0
+}
+t "image verifier accepts both expected platforms" verify_registry linux/amd64,linux/arm64 both
+out=$(verify_registry linux/amd64,linux/arm64 missing-platform 2>&1); rc=$?
+printf '%s\n' "$out" > "$tmp/verify.log"
+t "image verifier rejects HTTP 200 with a missing platform" test "$rc" -ne 0
+t "image verifier reports the platform mismatch" has "$tmp/verify.log" platform-mismatch
+t "image verifier reads the platform from single-manifest image config" verify_registry linux/amd64 single
 
 [ $fails -eq 0 ] || { echo "$fails failure(s)"; exit 1; }
 echo "all passed"

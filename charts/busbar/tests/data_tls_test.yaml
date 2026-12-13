@@ -1,6 +1,8 @@
 suite: data-plane TLS wiring
 templates: [deployment.yaml, configmap.yaml, secret.yaml, tests/test-connection.yaml]
 values: [../ci/default-values.yaml]
+release:
+  name: test-release
 set:
   dataTLS.enabled: true
   dataTLS.existingSecret: data-cert
@@ -39,7 +41,7 @@ tests:
     asserts:
       - contains:
           path: spec.containers[0].args
-          content: https://RELEASE-NAME-busbar-data:8080/healthz
+          content: https://test-release-busbar-data:8080/healthz
       - contains:
           path: spec.containers[0].args
           content: --insecure

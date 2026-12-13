@@ -13,7 +13,7 @@ tests:
           pattern: 'admin_listen: "0\.0\.0\.0:8081"'
       - matchRegex:
           path: data["config.yaml"]
-          pattern: 'client_ca:\s+file: /etc/busbar/tls/admin/ca\.crt'
+          pattern: 'client_ca:\s+file: /etc/busbar/tls/admin-ca/ca\.crt'
   - it: admin-mtls fixture issues the admin certificate
     values: [../ci/admin-mtls-values.yaml]
     template: certificate.yaml
@@ -30,8 +30,38 @@ tests:
       - notMatchRegex:
           path: data["config.yaml"]
           pattern: 'overlay'
-  - it: every install fixture names a non-empty auth chain (1.6 refuses an empty one at boot)
+  - it: default fixture has a nonempty data auth chain
     values: [../ci/default-values.yaml]
+    template: configmap.yaml
+    asserts:
+      - matchRegex:
+          path: data["config.yaml"]
+          pattern: 'chain:\s+- anonymous'
+      - notMatchRegex:
+          path: data["config.yaml"]
+          pattern: 'chain: \[\]'
+  - it: governance fixture has a nonempty data auth chain
+    values: [../ci/governance-values.yaml]
+    template: configmap.yaml
+    asserts:
+      - matchRegex:
+          path: data["config.yaml"]
+          pattern: 'chain:\s+- anonymous'
+      - notMatchRegex:
+          path: data["config.yaml"]
+          pattern: 'chain: \[\]'
+  - it: mutable fixture has a nonempty data auth chain
+    values: [../ci/mutable-values.yaml]
+    template: configmap.yaml
+    asserts:
+      - matchRegex:
+          path: data["config.yaml"]
+          pattern: 'chain:\s+- anonymous'
+      - notMatchRegex:
+          path: data["config.yaml"]
+          pattern: 'chain: \[\]'
+  - it: admin-mtls fixture has a nonempty data auth chain
+    values: [../ci/admin-mtls-values.yaml]
     template: configmap.yaml
     asserts:
       - matchRegex:

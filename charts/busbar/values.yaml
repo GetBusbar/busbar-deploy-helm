@@ -204,6 +204,10 @@ governance:
   # a StatefulSet with a PVC and replicas=1. Horizontal scale of a shared
   # single-writer store is NOT supported.
   enabled: false
+  # -- Stop the workload and remove its controller during a staged governance switch.
+  workloadPaused: false
+  # -- Existing StatefulSet name to preserve its PVC identity when upgrading a long name.
+  statefulSetNameOverride: ""
   # -- Name of the environment variable (injected from the Secret) that holds the
   # SHA-256 (64 lower-case hex) of the admin token: busbar 1.6 refuses the 1.5
   # `token:` form and takes the operator credential as the `admin-tokens`
@@ -235,9 +239,12 @@ governance:
   # -- Path of the governance DB inside the PVC-backed volume. Rendered as
   # `store.settings.db_path` for non-memory store modules; settings are passed
   # to the store plugin verbatim, so use a plugin that takes `db_path`, or set
-  # `config.store` yourself and this value is unused.
+  # `config.store` yourself. When persistence.mountPath is empty, dbPath also
+  # determines the PVC mount directory.
   dbPath: /var/lib/busbar/governance.db
   persistence:
+    # -- PVC mount path. Empty preserves the directory of dbPath for existing installs.
+    mountPath: ""
     # -- Size of the governance PVC.
     size: 1Gi
     # -- StorageClass for the governance PVC (empty = cluster default).
@@ -280,7 +287,7 @@ adminTLS:
   # when certManager.enabled=false. Mounted at /etc/busbar/tls/admin.
   existingSecret: ""
   # -- Secret holding the client CA bundle (ca.crt) that admin clients must
-  # chain to (mTLS). Mounted at /etc/busbar/tls/admin-ca.
+  # chain to (mTLS). Required when exposing the admin listener. Mounted at /etc/busbar/tls/admin-ca.
   clientCASecret: ""
 
 dataTLS:
@@ -337,7 +344,7 @@ podDisruptionBudget:
 # -- Startup probe on /livez (the data listener binds only after a first start or migration
 # finishes). busbar documents a startup budget of 200 + 105 x P seconds, where P is the number
 # of conditional-records planes configured (docs/operations.md, "First start with several
-# replicas"); the chart sets failureThreshold = ceil(budget / periodSeconds). Killing a waiter
+# replicas"); the chart sets failureThreshold = 1 + ceil(budget / periodSeconds). Killing a waiter
 # early resets its takeover window, so do not shrink this below the budget.
 startupProbe:
   # -- P: conditional-records planes configured. 7 is the default (a 935 s budget).
@@ -348,6 +355,8 @@ startupProbe:
   extraBudgetSeconds: 0
   # -- Probe period in seconds.
   periodSeconds: 10
+  # -- Probe timeout in seconds.
+  timeoutSeconds: 1
 
 # -- Restart pods when the chart-rendered ConfigMap/Secret changes, via a checksum
 # annotation. Only what the chart renders is hashed: with existingConfigMap or

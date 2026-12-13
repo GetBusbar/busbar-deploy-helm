@@ -12,7 +12,8 @@
 # release assets): each is fetched from its release URL, checked against the index digest, uploaded once, and its
 # index entry is rewritten to the R2 URL, so the new repository carries every release.
 #
-# Needs: helm, curl and git on PATH; BUSBAR_DL_TOKEN. HELM_REPO_URL / HELM_UPLOAD_URL / CURL exist for the tests.
+# Needs: helm, curl, git and jq on PATH; BUSBAR_DL_TOKEN.
+# HELM_REPO_URL, HELM_UPLOAD_URL, CURL and VERIFY_IMAGE_BIN support the test harness.
 set -eu
 
 fail() { echo "publish_chart: $*" >&2; exit 1; }
@@ -50,6 +51,7 @@ git -C "$root" merge-base --is-ancestor HEAD "refs/remotes/$remote/main" \
 base=${HELM_REPO_URL:-https://getbusbar.com/helm}
 upload=${HELM_UPLOAD_URL:-https://getbusbar.com/download-upload/helm}
 curl=${CURL:-curl}
+verify_image=${VERIFY_IMAGE_BIN:-"$root/scripts/ci/verify-image.sh"}
 
 out=$(mktemp -d)
 trap 'rm -rf "$out"' EXIT
@@ -57,11 +59,15 @@ trap 'rm -rf "$out"' EXIT
 printf 'Authorization: Bearer %s\n' "$BUSBAR_DL_TOKEN" > "$out/auth"
 chmod 600 "$out/auth"
 
+request() {
+  "$curl" --disable --connect-timeout 10 --max-time 120 --silent --show-error "$@"
+}
+
 # put <name> <file>: one write-once PUT with its sha256 (R2 checks the body against it).
 put() {
   sum=$(shasum -a 256 "$2" | cut -d' ' -f1)
   put_rc=0
-  put_code=$("$curl" --fail --silent --show-error --output /dev/null --write-out '%{http_code}' \
+  put_code=$(request --fail --output /dev/null --write-out '%{http_code}' \
     -X PUT -H "@$out/auth" -H "x-busbar-sha256: $sum" \
     -H 'content-type: application/octet-stream' --data-binary "@$2" "$upload/$1") || put_rc=$?
   [ "$put_rc" -eq 0 ] || fail "upload of $1 failed (curl exit $put_rc, HTTP ${put_code:-000})"
@@ -70,18 +76,66 @@ put() {
     *) fail "upload of $1 returned unexpected HTTP $put_code" ;;
   esac
 }
-# status <url>: the HTTP status of a GET (000 when unreachable).
-status() { "$curl" --silent --output /dev/null --write-out '%{http_code}' --location "$1" 2>/dev/null || true; }
+read_status() {
+  read_rc=0
+  read_code=$(request --write-out '%{http_code}' --location "$@") || read_rc=$?
+  [ "$read_rc" -eq 0 ] || fail "cannot read $* (curl exit $read_rc, HTTP ${read_code:-000})"
+  case "$read_code" in
+    200|404) printf '%s\n' "$read_code" ;;
+    *) fail "cannot read $* (HTTP $read_code)" ;;
+  esac
+}
+status() { read_status --head --output /dev/null "$1"; }
+
+# Helm parses the archive. Read the scalar metadata and the chart's image defaults
+# from its output using the same empty-tag fallback as the pod template.
+scalar() {
+  sed -E 's/^[[:space:]]+//; s/[[:space:]]+$//; s/^"(.*)"$/\1/; s/^'\''(.*)'\''$/\1/'
+}
+archive_image() {
+  metadata=$(helm show chart "$1") || fail "cannot read Chart.yaml from $1"
+  name=$(printf '%s\n' "$metadata" | sed -n 's/^name://p' | scalar)
+  stored_version=$(printf '%s\n' "$metadata" | sed -n 's/^version://p' | scalar)
+  [ "$name" = busbar ] && [ "$stored_version" = "$version" ] || fail "$1 is not a busbar $version chart archive"
+  values=$(helm show values "$1") || fail "cannot read values.yaml from $1"
+  image_values=$(printf '%s\n' "$values" | awk '/^image:[[:space:]]*$/ { image=1; next } /^[^[:space:]#]/ { image=0 } image')
+  image_repo=$(printf '%s\n' "$image_values" | sed -n 's/^  repository://p' | scalar)
+  image_tag=$(printf '%s\n' "$image_values" | sed -n 's/^  tag://p' | scalar)
+  if [ -z "$image_tag" ]; then
+    image_tag=$(printf '%s\n' "$metadata" | sed -n 's/^appVersion://p' | scalar)
+  fi
+  [ -n "$image_repo" ] && [ -n "$image_tag" ] || fail "cannot resolve the default image from $1"
+  printf '%s:%s\n' "$image_repo" "$image_tag"
+}
 
 helm package "$root/charts/busbar" --destination "$out" >/dev/null
 [ -f "$out/busbar-$version.tgz" ] || fail "helm package did not produce busbar-$version.tgz"
 
-[ "$(status "$base/busbar-$version.tgz")" != "200" ] || fail "refusing: chart $version is already published"
+archive="busbar-$version.tgz"
+image=$(archive_image "$out/$archive") || exit 1
+"$verify_image" "${image%:*}" "${image##*:}" || fail "default image verification failed for $image"
 
 mkdir "$out/pkg" "$out/old"
-curl_rc=0
-code=$("$curl" --silent --output "$out/old/index.yaml" --write-out '%{http_code}' --location "$base/index.yaml" 2>/dev/null) || curl_rc=$?
-[ "$curl_rc" -eq 0 ] || fail "cannot read $base/index.yaml (curl exit $curl_rc, HTTP ${code:-000})"
+code=$(read_status --output "$out/old/index.yaml" "$base/index.yaml") || exit 1
+if [ "$code" = 200 ] && awk -v version="$version" '
+  /^  busbar:[[:space:]]*$/ { chart=1; next }
+  /^  [^ -]/ || /^[^[:space:]]/ { chart=0 }
+  chart && $1 == "version:" { v=$2; gsub(/["\047]/, "", v); if (v == version) found=1 }
+  END { exit !found }
+' "$out/old/index.yaml"; then
+  fail "refusing: chart $version is already published"
+fi
+
+archive_status=$(status "$base/$archive") || exit 1
+if [ "$archive_status" = 200 ]; then
+  stored_status=$(read_status --output "$out/pkg/$archive" "$base/$archive") || exit 1
+  [ "$stored_status" = 200 ] || fail "stored archive $archive disappeared during recovery"
+  stored_image=$(archive_image "$out/pkg/$archive") || exit 1
+  [ "$stored_image" = "$image" ] || fail "stored archive $archive has a different default image ($stored_image)"
+else
+  mv "$out/$archive" "$out/pkg/"
+fi
+
 case "$code" in
   200) ;;
   404)
@@ -91,8 +145,9 @@ case "$code" in
     [ -s "$out/backfill" ] || fail "no charts to backfill in docs/index.yaml"
     while read -r digest url; do
       name=${url##*/}
-      [ "$(status "$base/$name")" != "200" ] || continue # already uploaded by an interrupted run
-      "$curl" --fail --silent --show-error --location -o "$out/old/$name" "$url" || fail "backfill: cannot fetch $url"
+      historical_status=$(status "$base/$name") || exit 1
+      [ "$historical_status" != "200" ] || continue # already uploaded by an interrupted run
+      request --fail --location -o "$out/old/$name" "$url" || fail "backfill: cannot fetch $url"
       [ "$(shasum -a 256 "$out/old/$name" | cut -d' ' -f1)" = "$digest" ] || fail "backfill: $name does not match its index digest"
       put "$name" "$out/old/$name"
     done < "$out/backfill"
@@ -100,13 +155,11 @@ case "$code" in
     ;;
   *) fail "cannot read $base/index.yaml (HTTP $code)" ;;
 esac
-if grep -Eq "^[[:space:]]+version:[[:space:]]+\"?$version\"?\$" "$out/old/index.yaml"; then
-  fail "refusing: chart $version is already published"
-fi
 
-mv "$out/busbar-$version.tgz" "$out/pkg/"
 helm repo index "$out/pkg" --url "$base" --merge "$out/old/index.yaml"
 # The chart first, then the index that points at it.
-put "busbar-$version.tgz" "$out/pkg/busbar-$version.tgz"
+if [ "$archive_status" = 404 ]; then
+  put "$archive" "$out/pkg/$archive"
+fi
 put index.yaml "$out/pkg/index.yaml"
 echo "published busbar chart $version to $base"

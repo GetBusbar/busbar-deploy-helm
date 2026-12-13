@@ -1,4 +1,4 @@
-{{- if and .Values.autoscaling.enabled (not .Values.governance.enabled) -}}
+{{- if and .Values.autoscaling.enabled (not .Values.governance.enabled) (not .Values.governance.workloadPaused) -}}
 {{- $fullName := include "busbar.fullname" . -}}
 apiVersion: autoscaling/v2
 kind: HorizontalPodAutoscaler

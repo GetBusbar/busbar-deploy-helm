@@ -145,6 +145,64 @@ fn real_install_proof_remains() {
 }
 
 #[test]
+fn protected_chart_publish_runs_the_publisher() {
+    let body = job_body(&ci_text(), "chart-publish");
+    let command = "- sh scripts/ci/publish_chart.sh";
+    assert!(body.lines().any(|line| line.trim() == command));
+}
+
+#[cfg(unix)]
+#[test]
+fn failed_helm_health_check_fails_the_install_harness() {
+    use std::process::Command;
+
+    let dir = std::env::temp_dir().join(format!("chart-install-test-{}", std::process::id()));
+    fs::create_dir_all(&dir).unwrap();
+    let harness = dir.join("chart_install.sh");
+    fs::write(&harness, repo_file("scripts/ci/chart_install.sh")).unwrap();
+    fs::write(
+        dir.join("tools.sh"),
+        r#"chart_tools="$FIXTURE_DIR/bin"
+mkdir "$chart_tools"
+fetch_verified() { cp "$FIXTURE_DIR/command" "$3"; }
+cp "$FIXTURE_DIR/command" "$chart_tools/helm"
+chmod +x "$chart_tools/helm"
+"#,
+    )
+    .unwrap();
+    fs::write(
+        dir.join("command"),
+        r#"#!/bin/sh
+command=${0##*/}
+printf '%s %s\n' "$command" "$*" >> "$FIXTURE_DIR/calls"
+if [ "$command" = helm ] && [ "$1" = test ]; then
+  exit 7
+fi
+exit 0
+"#,
+    )
+    .unwrap();
+
+    let output = Command::new("sh")
+        .arg(harness)
+        .env("FIXTURE_DIR", &dir)
+        .env("CI_JOB_ID", "fixture")
+        .output()
+        .unwrap();
+    let calls = fs::read_to_string(dir.join("calls")).unwrap();
+    fs::remove_dir_all(dir).unwrap();
+    assert_eq!(output.status.code(), Some(1), "{output:?}");
+    for expected in [
+        "helm test t-default --timeout 3m",
+        "kubectl logs t-default-busbar-test-connection",
+        "kind delete cluster --name chart-install-fixture",
+    ] {
+        assert!(calls.contains(expected), "{calls}");
+    }
+    assert!(!calls.contains("helm uninstall"), "{calls}");
+}
+
+#[test]
 fn carried_jobs_say_why_in_a_comment() {
     let text = ci_text();
     for name in CARRIED {

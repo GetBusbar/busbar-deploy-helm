@@ -9,17 +9,21 @@ Expand the name of the chart.
 Create a default fully qualified app name.
 Truncated at 63 chars because some Kubernetes name fields are limited.
 */}}
-{{- define "busbar.fullname" -}}
+{{- define "busbar.fullnameUntruncated" -}}
 {{- if .Values.fullnameOverride }}
-{{- .Values.fullnameOverride | trunc 63 | trimSuffix "-" }}
+{{- .Values.fullnameOverride }}
 {{- else }}
 {{- $name := default .Chart.Name .Values.nameOverride }}
 {{- if contains $name .Release.Name }}
-{{- .Release.Name | trunc 63 | trimSuffix "-" }}
+{{- .Release.Name }}
 {{- else }}
-{{- printf "%s-%s" .Release.Name $name | trunc 63 | trimSuffix "-" }}
+{{- printf "%s-%s" .Release.Name $name }}
 {{- end }}
 {{- end }}
+{{- end }}
+
+{{- define "busbar.fullname" -}}
+{{- include "busbar.fullnameUntruncated" . | trunc 63 | trimSuffix "-" -}}
 {{- end }}
 
 {{/*
@@ -36,7 +40,10 @@ Common labels
 helm.sh/chart: {{ include "busbar.chart" . }}
 {{ include "busbar.selectorLabels" . }}
 {{- if .Chart.AppVersion }}
-app.kubernetes.io/version: {{ .Chart.AppVersion | quote }}
+{{- $label := regexReplaceAll "[^A-Za-z0-9_.-]" .Chart.AppVersion "_" | trunc 63 | trimAll "_.-" -}}
+{{- if $label }}
+app.kubernetes.io/version: {{ $label | quote }}
+{{- end }}
 {{- end }}
 app.kubernetes.io/managed-by: {{ .Release.Service }}
 {{- end }}
@@ -95,10 +102,8 @@ clear message so the user never ships an un-bootable deployment.
 {{- if not .Values.adminTLS.enabled -}}
 {{ fail "\n\nservice.admin.enabled=true exposes the admin plane on a non-loopback address (0.0.0.0:8081), which busbar's boot-guard REFUSES TO BOOT unless the admin listener requires mTLS (busbar 1.6.0 has no insecure waiver).\n\nFix:\n  --set adminTLS.enabled=true    (mTLS via cert-manager or an existing cert + client CA)\n\nOr leave service.admin.enabled=false (default) to keep the admin plane on loopback.\n" }}
 {{- end -}}
-{{- /* mTLS needs a client CA, not just a server cert. cert-manager wires the issuing CA
-       automatically; with an existingSecret the operator must supply a client CA. */}}
-{{- if and .Values.adminTLS.enabled (not .Values.adminTLS.certManager.enabled) (not .Values.adminTLS.clientCASecret) -}}
-{{ fail "\n\nadminTLS.enabled provides a server cert but no client CA, and busbar's admin boot-guard requires mTLS (client_ca) on a network-exposed admin listener; a server cert alone is not enough.\n\nFix one of:\n  --set adminTLS.certManager.enabled=true   (cert-manager wires the issuing CA as the client CA automatically)\n  --set adminTLS.clientCASecret=<secret>    (a Secret with ca.crt that admin clients must chain to)\n" }}
+{{- if not .Values.adminTLS.clientCASecret -}}
+{{ fail "exposed admin mTLS requires adminTLS.clientCASecret (a Secret containing the client CA bundle as ca.crt)" }}
 {{- end -}}
 {{- end -}}
 {{- end }}
@@ -132,13 +137,26 @@ wiring plugins yourself is an exit-1 config.
 {{- end -}}
 {{- end -}}
 {{- end -}}
-{{- /* The PVC mounts at the directory of dbPath, so that directory must be absolute and
-       must not land on or above a path the pod already mounts (/tmp, /etc/busbar). */ -}}
-{{- $dbDir := dir .Values.governance.dbPath -}}
-{{- if or (not (isAbs .Values.governance.dbPath)) (has $dbDir (list "/" "/etc" "/tmp" "/etc/busbar")) (hasPrefix "/etc/busbar/" $dbDir) -}}
-{{ fail (printf "\n\ngovernance.dbPath=%q puts the governance PVC mount at %q. The PVC is mounted at the directory of dbPath, which must be an absolute path that is not \"/\", \"/etc\", \"/tmp\" or under /etc/busbar (the pod already mounts those).\n\nFix: --set governance.dbPath=/var/lib/busbar/governance.db\n" .Values.governance.dbPath $dbDir) }}
+{{- $mount := include "busbar.governanceMountPath" . -}}
+{{- if or (not (isAbs $mount)) (has $mount (list "/" "/etc" "/tmp" "/etc/busbar")) (hasPrefix "/etc/busbar/" $mount) (hasPrefix "/tmp/" $mount) -}}
+{{- fail (printf "governance.persistence.mountPath (defaults to the directory of governance.dbPath) must be an absolute path outside the chart's reserved mounts, got %q" $mount) -}}
 {{- end -}}
 {{- $storeModule := .Values.governance.store.module | default "memory" -}}
+{{- if not .Values.existingConfigMap -}}
+{{- $dbPath := "" -}}
+{{- if hasKey $cfg "store" -}}
+{{- if kindIs "map" $cfg.store -}}
+{{- if kindIs "map" $cfg.store.settings -}}
+{{- $dbPath = $cfg.store.settings.db_path | default "" -}}
+{{- end -}}
+{{- end -}}
+{{- else if ne $storeModule "memory" -}}
+{{- $dbPath = include "busbar.governanceDBPath" . -}}
+{{- end -}}
+{{- if and (kindIs "string" $dbPath) $dbPath (not (hasPrefix (printf "%s/" $mount) (clean $dbPath))) -}}
+{{- fail (printf "store.settings.db_path %q must be inside governance.persistence.mountPath %q" $dbPath $mount) -}}
+{{- end -}}
+{{- end -}}
 {{- if and (not .Values.existingConfigMap) (not (hasKey $cfg "store")) (ne $storeModule "memory") -}}
 {{- $plugins := $cfg.plugins | default dict -}}
 {{- if not $plugins.enabled -}}
@@ -166,13 +184,6 @@ config the user actually needs instead of shipping a CrashLoopBackOff.
 {{- end -}}
 {{- if not .Values.existingConfigMap -}}
 {{- $userCfg := .Values.config | default dict -}}
-{{- /* `tls` is always chart-managed: the probes and the helm test pick HTTP or HTTPS
-       from dataTLS.enabled, so a data-listener TLS block set only in config would
-       leave them speaking HTTP to an HTTPS listener and crash-loop the pod. */ -}}
-{{- /* BUSBAR-3172: the plaintext acceptance is the operator's statement, never a chart default. */ -}}
-{{- if and (not .Values.dataTLS.enabled) (not .Values.dataTLS.acceptPlaintext) (not (hasKey $userCfg "listen_insecure_transport")) -}}
-{{- fail "\n\nThe data listener binds 0.0.0.0 and busbar 1.6 refuses a non-loopback listener without TLS unless you accept the plaintext in writing (BUSBAR-3172). The chart does not accept it for you.\n\nFix one of:\n  --set dataTLS.enabled=true,dataTLS.existingSecret=<secret>   (serve TLS from busbar)\n  --set dataTLS.acceptPlaintext=true   (TLS ends at your Service/Ingress/mesh)\n" -}}
-{{- end -}}
 {{- $managed := list "config_version" "listen" "admin_listen" "tls" -}}
 {{- if .Values.adminTLS.enabled -}}{{- $managed = append $managed "admin_tls" -}}{{- end -}}
 {{- range $key := $managed -}}
@@ -181,7 +192,14 @@ config the user actually needs instead of shipping a CrashLoopBackOff.
 {{- end -}}
 {{- end -}}
 {{- if not .Values.config -}}
-{{ fail "\n\n`config` is REQUIRED and is empty.\n\nbusbar is a gateway in front of upstream LLM providers: with no `providers` map it exits 1 at boot with\n  [error] config.yaml: invalid YAML: missing field `providers`\nso there is no bootable zero-config default and the chart refuses to render one.\n\nSupply a busbar 1.6 config, e.g. in a values file:\n\n  secrets:\n    data:\n      ANTHROPIC_KEY: sk-ant-...\n      ADMIN_TOKEN_SHA256: \"<sha256 hex of your admin token>\"   # e.g. printf %s \"$TOKEN\" | sha256sum\n  config:\n    identity-providers:\n      admin-tokens:\n        module: admin-tokens\n        settings: { sha256: \"${ADMIN_TOKEN_SHA256}\" }\n    auth:\n      chain: [anonymous]\n      role_bindings:\n        anonymous:\n          '*': { allowed_pools: [default] }\n      admin_auth: [admin-tokens]\n    providers:\n      anthropic:\n        api_key: { env: ANTHROPIC_KEY }\n    pools:\n      models:\n        claude:\n          provider: anthropic\n      default:\n        members:\n          - model: claude\n\nNote `auth.chain: [anonymous]` is an OPEN RELAY and is for a first boot only; set a real\nauth chain before you expose the data plane.\n\nOr point the chart at a config you already manage with `existingConfigMap`.\n" }}
+{{ fail "\n\n`config` is REQUIRED and is empty.\n\nbusbar is a gateway in front of upstream LLM providers: with no `providers` map it exits 1 at boot with\n  [error] config.yaml: invalid YAML: missing field `providers`\nso there is no bootable zero-config default and the chart refuses to render one.\n\nSupply a busbar 1.6 config, e.g. in a values file:\n\n  dataTLS:\n    acceptPlaintext: true  # isolated first boot only; otherwise enable TLS and set existingSecret\n  secrets:\n    data:\n      ANTHROPIC_KEY: sk-ant-...\n      ADMIN_TOKEN_SHA256: \"<sha256 hex of your admin token>\"   # e.g. printf %s \"$TOKEN\" | sha256sum\n  config:\n    identity-providers:\n      admin-tokens:\n        module: admin-tokens\n        settings: { sha256: \"${ADMIN_TOKEN_SHA256}\" }\n    auth:\n      chain: [anonymous]\n      role_bindings:\n        anonymous:\n          '*': { allowed_pools: [default] }\n      admin_auth: [admin-tokens]\n    providers:\n      anthropic:\n        api_key: { env: ANTHROPIC_KEY }\n    pools:\n      models:\n        claude:\n          provider: anthropic\n      default:\n        members:\n          - model: claude\n\nNote `auth.chain: [anonymous]` is an OPEN RELAY and is for a first boot only; set a real\nauth chain before you expose the data plane.\n\nOr point the chart at a config you already manage with `existingConfigMap`.\n" }}
+{{- end -}}
+{{- /* `tls` is always chart-managed: the probes and the helm test pick HTTP or HTTPS
+       from dataTLS.enabled, so a data-listener TLS block set only in config would
+       leave them speaking HTTP to an HTTPS listener and crash-loop the pod. */ -}}
+{{- /* BUSBAR-3172: the plaintext acceptance is the operator's statement, never a chart default. */ -}}
+{{- if and (not .Values.dataTLS.enabled) (not .Values.dataTLS.acceptPlaintext) (not (hasKey $userCfg "listen_insecure_transport")) -}}
+{{- fail "\n\nThe data listener binds 0.0.0.0 and busbar 1.6 refuses a non-loopback listener without TLS unless you accept the plaintext in writing (BUSBAR-3172). The chart does not accept it for you.\n\nFix one of:\n  --set dataTLS.enabled=true,dataTLS.existingSecret=<secret>   (serve TLS from busbar)\n  --set dataTLS.acceptPlaintext=true   (TLS ends at your Service/Ingress/mesh)\n" -}}
 {{- end -}}
 {{- end -}}
 {{- end }}
@@ -192,11 +210,57 @@ controller-revision-hash=<name>-<hash up to 10 chars>, a label value capped at 6
 so a longer name renders but never creates a pod.
 */}}
 {{- define "busbar.statefulSetName" -}}
-{{- include "busbar.fullname" . | trunc 52 | trimSuffix "-" -}}
+{{- if .Values.governance.statefulSetNameOverride -}}
+{{- .Values.governance.statefulSetNameOverride -}}
+{{- else -}}
+{{- $name := include "busbar.fullnameUntruncated" . -}}
+{{- if gt (len $name) 52 -}}
+{{- printf "%s-%s" ($name | trunc 41 | trimAll ".-") ($name | sha256sum | trunc 10) -}}
+{{- else -}}
+{{- $name | trimSuffix "-" -}}
+{{- end -}}
+{{- end -}}
 {{- end -}}
 
-{{/* Reserve suffix space without changing existing workload names. */}}
+{{- define "busbar.governanceMountPath" -}}
+{{- $persistence := .Values.governance.persistence | default dict -}}
+{{- default (dir (include "busbar.governanceDBPath" .)) $persistence.mountPath | clean -}}
+{{- end -}}
+
+{{- define "busbar.governanceDBPath" -}}
+{{- .Values.governance.dbPath | default "/var/lib/busbar/governance.db" -}}
+{{- end -}}
+
+{{/* Preserve valid Service names and hash identities that require normalization. */}}
 {{- define "busbar.serviceName" -}}
 {{- $limit := int (sub 63 (len .suffix)) -}}
-{{- printf "%s%s" (include "busbar.fullname" .root | trunc $limit | trimSuffix "-") .suffix -}}
+{{- $name := include "busbar.fullname" .root | trunc $limit | trimSuffix "-" -}}
+{{- if not (regexMatch "^[a-z][a-z0-9-]*$" $name) -}}
+{{- $identity := include "busbar.fullnameUntruncated" .root -}}
+{{- $name = regexReplaceAll "[^a-z0-9-]+" (lower $identity) "-" | trimAll "-" -}}
+{{- if not (regexMatch "^[a-z]" $name) -}}{{- $name = printf "busbar-%s" $name -}}{{- end -}}
+{{- $name = printf "%s-%s" ($name | trunc (int (sub $limit 11)) | trimSuffix "-") ($identity | sha256sum | trunc 10) -}}
+{{- end -}}
+{{- printf "%s%s" $name .suffix -}}
+{{- end -}}
+
+{{/* On a live upgrade, require the outgoing controller and its pods to be gone. */}}
+{{- define "busbar.validateHandoff" -}}
+{{- if and .Release.IsUpgrade (not .Values.governance.workloadPaused) -}}
+{{- $kind := ternary "Deployment" "StatefulSet" .Values.governance.enabled -}}
+{{- $owner := ternary "ReplicaSet" "StatefulSet" .Values.governance.enabled -}}
+{{- $message := printf "governance mode switch requires governance.workloadPaused=true in the outgoing mode and deletion of the outgoing %s and its pods before continuing" $kind -}}
+{{- range (lookup "apps/v1" $kind .Release.Namespace "").items -}}
+{{- if eq (get (.metadata.labels | default dict) "app.kubernetes.io/instance") $.Release.Name -}}
+{{- fail $message -}}
+{{- end -}}
+{{- end -}}
+{{- range (lookup "v1" "Pod" .Release.Namespace "").items -}}
+{{- if eq (get (.metadata.labels | default dict) "app.kubernetes.io/instance") $.Release.Name -}}
+{{- range .metadata.ownerReferences -}}
+{{- if and .controller (eq .kind $owner) -}}{{- fail $message -}}{{- end -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
 {{- end -}}

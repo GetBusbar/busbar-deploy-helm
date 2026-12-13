@@ -1,6 +1,8 @@
 suite: plain-HTTP and Service wiring
 templates: [deployment.yaml, configmap.yaml, secret.yaml, tests/test-connection.yaml, service-admin.yaml, service-headless.yaml, statefulset.yaml, networkpolicy.yaml]
 values: [../ci/default-values.yaml]
+release:
+  name: test-release
 tests:
   - it: probes the plain data listener over HTTP, readiness on /readyz
     template: deployment.yaml
@@ -20,7 +22,7 @@ tests:
     asserts:
       - contains:
           path: spec.containers[0].args
-          content: http://RELEASE-NAME-busbar-data:8080/healthz
+          content: http://test-release-busbar-data:8080/healthz
       - notContains:
           path: spec.containers[0].args
           content: --insecure
@@ -35,7 +37,7 @@ tests:
     asserts:
       - equal:
           path: metadata.name
-          value: RELEASE-NAME-busbar-admin
+          value: test-release-busbar-admin
       - equal:
           path: spec.type
           value: ClusterIP
@@ -46,7 +48,7 @@ tests:
           path: spec.selector
           value:
             app.kubernetes.io/name: busbar
-            app.kubernetes.io/instance: RELEASE-NAME
+            app.kubernetes.io/instance: test-release
   - it: StatefulSet serviceName is the headless Service it renders
     template: service-headless.yaml
     set:
@@ -54,7 +56,7 @@ tests:
     asserts:
       - equal:
           path: metadata.name
-          value: RELEASE-NAME-busbar-headless
+          value: test-release-busbar-headless
       - equal:
           path: spec.clusterIP
           value: None
@@ -65,7 +67,7 @@ tests:
     asserts:
       - equal:
           path: spec.serviceName
-          value: RELEASE-NAME-busbar-headless
+          value: test-release-busbar-headless
   - it: NetworkPolicy selects only this release's busbar pods
     template: networkpolicy.yaml
     set:
@@ -76,7 +78,7 @@ tests:
           path: spec.podSelector.matchLabels
           value:
             app.kubernetes.io/name: busbar
-            app.kubernetes.io/instance: RELEASE-NAME
+            app.kubernetes.io/instance: test-release
       - equal:
           path: spec.ingress[1]
           value: {ports: [{protocol: TCP, port: 8080}]}

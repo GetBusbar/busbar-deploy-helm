@@ -15,13 +15,19 @@ esac
 chart_tools="$(mktemp -d "${TMPDIR:-/tmp}/chart-tools.$CI_JOB_ID.XXXXXX")"
 # fetch_verified URL SHA256 DEST: download URL to DEST and check it against the pinned SHA256.
 fetch_verified() {
-  curl --fail --silent --show-error --location "$1" -o "$3"
+  curl --disable --connect-timeout 10 --max-time 120 --fail --silent --show-error --location "$1" -o "$3"
   printf '%s  %s\n' "$2" "$3" | sha256_check
 }
 fetch_verified "https://get.helm.sh/helm-v3.19.0-$os-arm64.tar.gz" "$helm_sha" "$chart_tools/helm.tar.gz"
 tar -xzf "$chart_tools/helm.tar.gz" -C "$chart_tools"
 export PATH="$chart_tools/$os-arm64:$PATH"
 export HELM_PLUGINS="$chart_tools/plugins"
+
+if [ "$os" = darwin ]; then
+  fetch_verified https://github.com/jqlang/jq/releases/download/jq-1.8.2/jq-macos-arm64 \
+    2d75340ba57a4b4b4c8708a21c2dc8e958a48aaa8bba13b27f77f6e4c0eca07e "$chart_tools/$os-arm64/jq"
+  chmod +x "$chart_tools/$os-arm64/jq"
+fi
 
 # The helm-unittest release tarball (binary + plugin.yaml) unpacked straight into HELM_PLUGINS: no install hook runs,
 # and the bytes are checked against a pinned digest rather than a movable git tag. macOS build: chart-tests only.

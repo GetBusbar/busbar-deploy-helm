@@ -39,6 +39,7 @@ tests:
       service.admin.enabled: true
       adminTLS.enabled: true
       adminTLS.certManager.enabled: true
+      adminTLS.clientCASecret: my-admin-ca
       adminTLS.certManager.issuerRef.name: busbar-ca
       adminTLS.certManager.issuerRef.kind: ClusterIssuer
     release:
@@ -56,6 +57,7 @@ tests:
       service.admin.enabled: true
       adminTLS.enabled: true
       adminTLS.certManager.enabled: true
+      adminTLS.clientCASecret: my-admin-ca
       adminTLS.certManager.issuerRef.name: busbar-ca
       adminTLS.certManager.issuerRef.kind: ClusterIssuer
     release:
@@ -70,6 +72,7 @@ tests:
       service.admin.enabled: true
       adminTLS.enabled: true
       adminTLS.certManager.enabled: true
+      adminTLS.clientCASecret: my-admin-ca
       adminTLS.certManager.issuerRef.name: busbar-ca
     asserts:
       - matchRegex:
@@ -77,7 +80,10 @@ tests:
           pattern: 'admin_listen: "0\.0\.0\.0:8081"'
       - matchRegex:
           path: data["config.yaml"]
-          pattern: 'client_ca:\s+file: /etc/busbar/tls/admin/ca\.crt'
+          pattern: 'admin_tls:\s+cert:\s+file: /etc/busbar/tls/admin/tls\.crt\s+key:\s+file: /etc/busbar/tls/admin/tls\.key'
+      - matchRegex:
+          path: data["config.yaml"]
+          pattern: 'client_ca:\s+file: /etc/busbar/tls/admin-ca/ca\.crt'
   - it: existing-Secret path mounts the named cert and client CA
     template: deployment.yaml
     set:
@@ -120,6 +126,9 @@ tests:
     asserts:
       - matchRegex:
           path: data["config.yaml"]
+          pattern: 'admin_tls:\s+cert:\s+file: /etc/busbar/tls/admin/tls\.crt\s+key:\s+file: /etc/busbar/tls/admin/tls\.key'
+      - matchRegex:
+          path: data["config.yaml"]
           pattern: 'client_ca:\s+file: /etc/busbar/tls/admin-ca/ca\.crt'
   - it: refuses adminTLS without a cert source (no empty secretName)
     template: deployment.yaml
@@ -136,4 +145,14 @@ tests:
       adminTLS.existingSecret: my-admin-cert
     asserts:
       - failedTemplate:
-          errorPattern: client CA
+          errorPattern: adminTLS.clientCASecret
+  - it: refuses to infer a client CA from a cert-manager server certificate
+    template: configmap.yaml
+    set:
+      service.admin.enabled: true
+      adminTLS.enabled: true
+      adminTLS.certManager.enabled: true
+      adminTLS.certManager.issuerRef.name: acme
+    asserts:
+      - failedTemplate:
+          errorPattern: adminTLS.clientCASecret

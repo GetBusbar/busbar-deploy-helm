@@ -19,3 +19,5 @@ ci/
 # Unit suites run from source. Keep the hook under templates/tests.
 /tests/
 *.tgz
+Chart.yaml.bump-lock
+Chart.yaml.tmp.*

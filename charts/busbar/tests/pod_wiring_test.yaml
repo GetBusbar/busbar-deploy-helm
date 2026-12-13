@@ -33,15 +33,15 @@ tests:
       - matchRegex:
           path: metadata.name
           pattern: '^a{58}-data$'
-  - it: caps the StatefulSet name at 52 and keeps the shortened headless Service name
+  - it: hashes the shortened StatefulSet name and preserves the headless Service name
     template: statefulset.yaml
     set:
       fullnameOverride: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
       governance.enabled: true
     asserts:
-      - equal:
+      - matchRegex:
           path: metadata.name
-          value: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+          pattern: '^a{41}-[a-f0-9]{10}$'
       - equal:
           path: spec.serviceName
           value: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa-headless
