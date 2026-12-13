@@ -147,7 +147,8 @@ tests:
       - failedTemplate:
           errorPattern: adminTLS.clientCASecret
   - it: refuses to infer a client CA from a cert-manager server certificate
-    template: configmap.yaml
+    templates:
+      - configmap.yaml
     set:
       service.admin.enabled: true
       adminTLS.enabled: true
