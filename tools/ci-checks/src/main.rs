@@ -282,7 +282,9 @@ fn bump(target: &Path, candidate: &str) {
         return;
     }
     if !valid_image_tag(candidate) {
-        fail(&format!("candidate {candidate:?} is not a valid OCI image tag"));
+        fail(&format!(
+            "candidate {candidate:?} is not a valid OCI image tag"
+        ));
     }
 
     let new_patch = match patch.checked_add(1) {
