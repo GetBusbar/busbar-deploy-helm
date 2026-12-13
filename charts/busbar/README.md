@@ -31,10 +31,14 @@ nobody configured. Installing with no `config` therefore **fails the render** an
 minimal config you need, instead of giving you a `CrashLoopBackOff`.
 
 Everything else is secure by default: the admin plane stays on loopback and is not exposed, so the
-admin boot-guard is satisfied out of the box.
+admin boot-guard is satisfied out of the box. The complete examples below accept plaintext for an
+isolated first boot. Use the TLS settings above when traffic to the pod needs encryption, and configure
+a real data authentication chain before exposing it.
 
 ```console
 helm install my-busbar busbar/busbar -f - <<'EOF'
+dataTLS:
+  acceptPlaintext: true  # isolated first boot
 secrets:
   data:
     ANTHROPIC_KEY: sk-ant-...
@@ -96,7 +100,8 @@ alone cannot see the change.
 The admin plane is **not exposed** by default. To reach it cluster-wide, set
 `service.admin.enabled=true` — which binds `admin_listen: 0.0.0.0:8081`. Because of the boot-guard
 you must ALSO enable `adminTLS.enabled=true` (mTLS, ideally via cert-manager). There is no
-insecure waiver.
+insecure waiver. Set `adminTLS.clientCASecret` to a Secret containing the client trust bundle
+as `ca.crt`, including when cert-manager issues the server certificate.
 
 If you enable the admin Service without it, the chart **fails the render** with a clear message.
 
@@ -109,6 +114,30 @@ When `governance.enabled=true`, busbar owns single-writer state, so the chart sw
 **StatefulSet with a PVC and `replicas: 1`**. **Horizontal scale of a shared single-writer store is
 not supported.** Stateless (no governance) deployments use a Deployment and may scale out (HPA
 supported).
+
+To switch modes for an installed release, first upgrade the outgoing mode with
+`governance.workloadPaused=true`. Wait for its controller and all of its pods, including
+terminating pods, to disappear. Check the namespace with
+`kubectl get deployments,statefulsets,pods -l app.kubernetes.io/instance=<release>`.
+Then upgrade with the new mode and `governance.workloadPaused=false`. This handoff requires
+downtime. The live upgrade checks the outgoing controller and pod owners before rendering
+the incoming workload.
+
+Use the same pause and deletion check before rolling back across workload modes.
+Revisions that include the pre-rollback hook check the outgoing controller and pods.
+The hook uses a namespace-scoped ServiceAccount and list permissions. For revisions
+created before the hook was introduced, reapply the previous chart and values with
+`helm upgrade` after the pause and deletion check.
+
+If a prior chart shortened an existing StatefulSet name to 52 characters, set
+`governance.statefulSetNameOverride` to the exact current StatefulSet name before upgrading.
+Keep the override on subsequent upgrades to retain the existing PVC identity.
+
+For a durable plugin that accepts `config.store.settings.db_path`, point the database file
+inside `governance.persistence.mountPath`. For example, use `/data` as the mount path
+with `/data/busbar.db` as the database path. An empty mount path uses the directory of
+`governance.dbPath` for compatibility. With an external ConfigMap, check the store path
+against the mount path yourself.
 
 busbar 1.6.0 has no top-level `governance:` config block (the binary refuses it). Governance is a
 required `store:` (a config without one is refused) plus an admin-tokens identity provider
@@ -125,9 +154,11 @@ otherwise refuse to boot.
 
 ## Examples
 
-### Minimal (default, admin on loopback)
+### Minimal (admin on loopback)
 
 ```yaml
+dataTLS:
+  acceptPlaintext: true  # isolated first boot
 secrets:
   data:
     ANTHROPIC_KEY: sk-ant-...
@@ -163,6 +194,8 @@ Governance requires the SHA-256 (64 lower-case hex) of your admin token, not the
 is missing.)
 
 ```yaml
+dataTLS:
+  acceptPlaintext: true  # isolated first boot
 governance:
   enabled: true
   store:
@@ -176,6 +209,11 @@ secrets:
     ANTHROPIC_KEY: sk-ant-...
     ADMIN_TOKEN_SHA256: "<sha256 hex of your admin token>"
 config:
+  auth:
+    chain: [anonymous]
+    role_bindings:
+      anonymous:
+        "*": { allowed_pools: [default] }
   providers:
     anthropic:
       api_key: { env: ANTHROPIC_KEY }
@@ -261,6 +299,9 @@ networkPolicy:
 | `governance.adminTokenEnv` | Secret key holding the admin token | `ADMIN_TOKEN_SHA256` |
 | `governance.store.module` | `store:` module. Non-`memory` needs a signed store plugin you supply | `memory` |
 | `governance.dbPath` | Governance DB path (`store.settings.db_path`, non-`memory` only) | `/var/lib/busbar/governance.db` |
+| `governance.workloadPaused` | Remove workload controllers during a staged handoff | `false` |
+| `governance.statefulSetNameOverride` | Preserve an existing StatefulSet name and PVC identity | `""` |
+| `governance.persistence.mountPath` | PVC mount path, defaults to the directory of `governance.dbPath` | `""` |
 | `governance.persistence.size` | Governance PVC size | `1Gi` |
 | `governance.persistence.storageClass` | Governance PVC storage class | `""` |
 | `governance.persistence.accessMode` | Governance PVC access mode | `ReadWriteOnce` |
@@ -275,7 +316,7 @@ networkPolicy:
 | `adminTLS.certManager.issuerRef.name` | cert-manager issuer name | `""` |
 | `adminTLS.certManager.issuerRef.kind` | cert-manager issuer kind | `Issuer` |
 | `adminTLS.existingSecret` | Existing admin server cert Secret | `""` |
-| `adminTLS.clientCASecret` | Secret with client CA bundle (`ca.crt`) for mTLS | `""` |
+| `adminTLS.clientCASecret` | Secret with client CA bundle (`ca.crt`), required for an exposed admin listener | `""` |
 | `dataTLS.enabled` | Terminate TLS on the data listener | `false` |
 | `dataTLS.existingSecret` | Existing data TLS cert Secret | `""` |
 | `ingress.enabled` | Create a data-plane Ingress | `false` |

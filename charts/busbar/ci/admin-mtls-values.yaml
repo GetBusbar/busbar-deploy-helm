@@ -45,6 +45,7 @@ service:
     enabled: true
 adminTLS:
   enabled: true
+  clientCASecret: busbar-admin-client-ca
   certManager:
     enabled: true
     issuerRef:

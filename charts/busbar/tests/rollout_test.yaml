@@ -28,8 +28,12 @@ tests:
   - it: checksum changes when the config data changes
     template: deployment.yaml
     set:
-      config.models.claude-sonnet.max_concurrent: 21
+      config.pools.models.claude-sonnet.max_concurrent: 21
     asserts:
+      - matchRegex:
+          path: data["config.yaml"]
+          pattern: '\npools:\n( +[^\n]+\n)*? +models:\n +claude-sonnet:\n +max_concurrent: 21\n'
+        template: configmap.yaml
       - exists:
           path: spec.template.metadata.annotations["checksum/config"]
       - notEqual:

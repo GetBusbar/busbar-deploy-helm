@@ -12,6 +12,7 @@
 # tags/search index, which can lag hours behind a real push.
 #
 # Usage:   verify-image.sh <repository> <tag> [attempts] [sleep-seconds]
+# EXPECTED_PLATFORMS is a comma-separated OS/architecture list (default linux/amd64,linux/arm64).
 # Example: verify-image.sh getbusbar/busbar 1.6.0
 #
 # Self-test (proves this script goes RED as well as GREEN, before its verdict is trusted anywhere):
@@ -20,30 +21,64 @@ set -euo pipefail
 
 ACCEPT='application/vnd.oci.image.index.v1+json,application/vnd.oci.image.manifest.v1+json,application/vnd.docker.distribution.manifest.list.v2+json,application/vnd.docker.distribution.manifest.v2+json'
 
-# Prints the HTTP status of a HEAD-equivalent manifest fetch. Anonymous pull token, because that is
-# exactly the credential a chart user has.
-manifest_status() {
-  local repo="$1" tag="$2" token hdr status
-  token="$(curl -fsS --max-time 30 \
-    "https://auth.docker.io/token?service=registry.docker.io&scope=repository:${repo}:pull" \
-    | python3 -c 'import json,sys; print(json.load(sys.stdin)["token"])')" || return 1
-  hdr="$(mktemp)" || return 1
-  if ! chmod 600 "$hdr" || ! printf 'Authorization: Bearer %s\n' "$token" > "$hdr"; then
-    rm -f "$hdr"
-    return 1
-  fi
-  if ! status="$(curl -sS --max-time 30 -o /dev/null -w '%{http_code}' \
-    -H "@${hdr}" -H "Accept: ${ACCEPT}" \
-    "https://registry-1.docker.io/v2/${repo}/manifests/${tag}")"; then
-    rm -f "$hdr"
-    return 1
-  fi
-  rm -f "$hdr"
-  printf '%s' "$status"
+export LC_ALL=C
+platforms=${EXPECTED_PLATFORMS-linux/amd64,linux/arm64}
+if ! [[ "$platforms" =~ ^[a-z0-9]+/[a-z0-9]+(,[a-z0-9]+/[a-z0-9]+)*$ ]]; then
+  echo "FAIL: EXPECTED_PLATFORMS must list OS/architecture pairs" >&2
+  exit 2
+fi
+command -v jq >/dev/null || { echo "FAIL: jq is required" >&2; exit 1; }
+
+request() {
+  "${CURL:-curl}" --disable --connect-timeout 10 --max-time 30 -sS "$@"
 }
+
+# Fetch with the same anonymous pull credentials available to chart users.
+manifest_status() (
+  local repo="$1" tag="$2" token work status digest
+  local url="https://registry-1.docker.io/v2/$repo"
+  token="$(request --fail \
+    "https://auth.docker.io/token?service=registry.docker.io&scope=repository:${repo}:pull" \
+    | jq -er '.token | strings | select(test("^[A-Za-z0-9._~+/=-]+$"))')" || return 1
+  work="$(mktemp -d)" || return 1
+  trap 'rm -rf "$work"' EXIT
+  printf 'Authorization: Bearer %s\n' "$token" > "$work/auth" || return 1
+  status="$(request -o "$work/manifest" -w '%{http_code}' \
+    -H "@$work/auth" -H "Accept: ${ACCEPT}" "$url/manifests/$tag")" || return 1
+  if [ "$status" = 200 ]; then
+    if jq -e '.manifests | type == "array"' "$work/manifest" >/dev/null; then
+      jq -e --arg expected "$platforms" '
+        select(.schemaVersion == 2)
+        | [.manifests[]
+           | select(.mediaType == "application/vnd.oci.image.manifest.v1+json"
+                    or .mediaType == "application/vnd.docker.distribution.manifest.v2+json")
+           | select(.digest | test("^sha256:[a-f0-9]{64}$"))
+           | .platform | "\(.os)/\(.architecture)"] as $actual
+        | ($expected | split(",")) - $actual | length == 0
+      ' "$work/manifest" >/dev/null || status=200/platform-mismatch
+    else
+      digest=$(jq -er 'select(.schemaVersion == 2 and (.layers | type == "array"))
+        | .config.digest | select(test("^sha256:[a-f0-9]{64}$"))' "$work/manifest") || return 1
+      # A single manifest carries its platform in the referenced image config.
+      request --fail --location -H "@$work/auth" "$url/blobs/$digest" -o "$work/config" || return 1
+      jq -e --arg expected "$platforms" '
+        "\(.os)/\(.architecture)" as $actual
+        | $expected | split(",") | all(. == $actual)
+      ' "$work/config" >/dev/null || status=200/platform-mismatch
+    fi
+  fi
+  printf '%s' "$status"
+)
 
 verify() {
   local repo="$1" tag="$2" attempts="${3:-10}" nap="${4:-30}" i status=000
+  repo=${repo#docker.io/}
+  repo=${repo#index.docker.io/}
+  case "$repo" in */*) ;; *) repo="library/$repo" ;; esac
+  if ! [[ "$repo" =~ ^[a-z0-9]+([_-][a-z0-9]+)*/[a-z0-9]+([._-][a-z0-9]+)*$ && "$tag" =~ ^[a-zA-Z0-9_][a-zA-Z0-9._-]{0,127}$ ]]; then
+    echo "FAIL: expected a Docker Hub repository and a valid image tag" >&2
+    return 2
+  fi
   if ! [[ "$attempts" =~ ^[1-9][0-9]{0,1}$ ]] || [ "$attempts" -gt 60 ]; then
     echo "FAIL: invalid attempts '${attempts}' (must be an integer 1..60)" >&2
     return 2
@@ -60,16 +95,14 @@ verify() {
     fi
     LAST_STATUS="$status"
     if [ "$status" = "200" ]; then
-      echo "OK: ${repo}:${tag} is pullable from registry-1.docker.io (HTTP 200, attempt ${i}/${attempts})"
+      echo "OK: ${repo}:${tag} serves $platforms (HTTP 200, attempt ${i}/${attempts})"
       return 0
     fi
     echo "not yet: ${repo}:${tag} -> HTTP ${status} (attempt ${i}/${attempts})"
     [ "$i" -lt "$attempts" ] && sleep "$nap"
   done
   echo "FAIL: ${repo}:${tag} is NOT pullable after ${attempts} attempt(s); last status HTTP ${status}." >&2
-  echo "Refusing to publish a chart whose appVersion points at an image that does not exist:" >&2
-  echo "every user who installed it would get ImagePullBackOff. The chart stays at its current" >&2
-  echo "version and the next release run will retry, so this heals itself once the image lands." >&2
+  echo "The registry must serve an image for each expected platform ($platforms)." >&2
   return 1
 }
 

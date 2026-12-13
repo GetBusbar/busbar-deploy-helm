@@ -9,10 +9,16 @@ when governance.enabled, so the Deployment never carries it.
 {{- $mountProviders := or .Values.providersCatalog (and .Values.existingConfigMap .Values.existingConfigMapHasProviders) -}}
 {{- /* Startup budget the engine documents (docs/operations.md, first start with several
        replicas): 200 + 105 x P seconds, P = conditional-records planes, plus any extra for the
-       one-time 1.5.5 upgrade boot. failureThreshold x periodSeconds must cover it: a probe kill
+       one-time 1.5.5 upgrade boot. The interval between the first and last failures must cover it: a probe kill
        resets a waiter's takeover window. */ -}}
-{{- $startupPeriod := max 1 (int .Values.startupProbe.periodSeconds) -}}
-{{- $startupBudget := add 200 (mul 105 (int .Values.startupProbe.conditionalRecordsPlanes)) (int .Values.startupProbe.extraBudgetSeconds) -}}
+{{- $startup := .Values.startupProbe | default dict -}}
+{{- $startupPeriod := int (default 10 $startup.periodSeconds) -}}
+{{- $startupTimeout := int (default 1 $startup.timeoutSeconds) -}}
+{{- $planes := 7 -}}
+{{- if hasKey $startup "conditionalRecordsPlanes" -}}
+{{- $planes = int $startup.conditionalRecordsPlanes -}}
+{{- end -}}
+{{- $startupBudget := add 200 (mul 105 $planes) (int (default 0 $startup.extraBudgetSeconds)) -}}
 metadata:
   labels:
     {{- include "busbar.selectorLabels" . | nindent 4 }}
@@ -72,7 +78,8 @@ spec:
           scheme: HTTPS
           {{- end }}
         periodSeconds: {{ $startupPeriod }}
-        failureThreshold: {{ div (add $startupBudget (sub $startupPeriod 1)) $startupPeriod }}
+        timeoutSeconds: {{ $startupTimeout }}
+        failureThreshold: {{ add 1 (div (add $startupBudget (sub $startupPeriod 1)) $startupPeriod) }}
       # Upstream availability is readiness, never a reason to restart the gateway.
       livenessProbe:
         tcpSocket:
@@ -125,7 +132,7 @@ spec:
         {{- end }}
         {{- if .Values.governance.enabled }}
         - name: governance-data
-          mountPath: {{ dir .Values.governance.dbPath }}
+          mountPath: {{ include "busbar.governanceMountPath" . | quote }}
         {{- end }}
         {{- with .Values.extraVolumeMounts }}
         {{- toYaml . | nindent 8 }}

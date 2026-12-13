@@ -4,6 +4,7 @@ templates:
   - ingress.yaml
   - serviceaccount.yaml
   - service-admin.yaml
+  - service-data.yaml
   - deployment.yaml
   - configmap.yaml
   - secret.yaml
@@ -11,20 +12,37 @@ values:
   - ../ci/default-values.yaml
 tests:
   - it: accepts a CPU target above the request (HPA utilization may exceed 100)
-    template: hpa.yaml
     set:
+      fullnameOverride: custom-workload
       autoscaling.enabled: true
       autoscaling.targetCPUUtilizationPercentage: 150
     asserts:
       - equal:
           path: spec.metrics[0].resource.target.averageUtilization
           value: 150
+        template: hpa.yaml
       - equal:
           path: spec.scaleTargetRef.kind
           value: Deployment
+        template: hpa.yaml
+      - equal:
+          path: spec.scaleTargetRef.apiVersion
+          value: apps/v1
+        template: hpa.yaml
+      - equal:
+          path: spec.scaleTargetRef.name
+          value: custom-workload
+        template: hpa.yaml
+      - equal:
+          path: metadata.name
+          value: custom-workload
+        template: deployment.yaml
   - it: routes the Ingress only to the data Service
-    template: ingress.yaml
+    release:
+      name: test-release
     set:
+      service.data.port: 8443
+      ingress.className: "on"
       ingress.enabled: true
       ingress.hosts:
         - host: gw.example.com
@@ -33,10 +51,20 @@ tests:
     asserts:
       - equal:
           path: spec.rules[0].http.paths[0].backend.service.name
-          value: RELEASE-NAME-busbar-data
+          value: test-release-busbar-data
+        template: ingress.yaml
       - equal:
           path: spec.rules[0].http.paths[0].backend.service.port.number
-          value: 8080
+          value: 8443
+        template: ingress.yaml
+      - equal:
+          path: spec.ingressClassName
+          value: "on"
+        template: ingress.yaml
+      - equal:
+          path: spec.ports[0].port
+          value: 8443
+        template: service-data.yaml
   - it: does not automount an API token on the ServiceAccount
     template: serviceaccount.yaml
     asserts:
@@ -55,3 +83,58 @@ tests:
       - failedTemplate:
           errorPattern: "/service/admin/type': value must be 'ClusterIP'"
 
+  - it: rejects enabled ingress without any hosts
+    template: ingress.yaml
+    set:
+      ingress.enabled: true
+    asserts:
+      - failedTemplate:
+          errorPattern: hosts
+  - it: rejects an ingress host without any paths
+    template: ingress.yaml
+    set:
+      ingress.enabled: true
+      ingress.hosts: [{host: gw.example.com, paths: []}]
+    asserts:
+      - failedTemplate:
+          errorPattern: paths
+  - it: renders a DNS label for a dotted release name
+    template: service-data.yaml
+    release:
+      name: team.prod
+    asserts:
+      - matchRegex:
+          path: metadata.name
+          pattern: '^team-prod-busbar-[a-f0-9]{10}-data$'
+  - it: preserves the spelling of boolean-like Secret keys
+    template: secret.yaml
+    set:
+      secrets.data.NO: test-key
+    asserts:
+      - equal:
+          path: stringData["NO"]
+          value: test-key
+  - it: removes the outgoing Deployment and HPA while paused
+    set:
+      autoscaling.enabled: true
+      governance.workloadPaused: true
+    asserts:
+      - hasDocuments:
+          count: 0
+        template: deployment.yaml
+      - hasDocuments:
+          count: 0
+        template: hpa.yaml
+  - it: bounds the version label and keeps the full image tag
+    template: deployment.yaml
+    chart:
+      appVersion: 1.6.1-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+    set:
+      image.tag: ""
+    asserts:
+      - matchRegex:
+          path: metadata.labels["app.kubernetes.io/version"]
+          pattern: '^1\.6\.1-a{57}$'
+      - equal:
+          path: spec.template.spec.containers[0].image
+          value: getbusbar/busbar:1.6.1-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa

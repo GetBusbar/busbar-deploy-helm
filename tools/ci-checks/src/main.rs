@@ -16,6 +16,9 @@
 //! hand; this tool always advances the patch component of whatever version
 //! is on disk when appVersion moves forward.
 
+use std::ffi::OsStr;
+use std::fs::OpenOptions;
+use std::path::{Path, PathBuf};
 use std::process;
 
 /// Exit status for malformed input, distinct from --is-newer's "not newer" (1).
@@ -177,48 +180,82 @@ fn parse_app_line(line: &str) -> Option<String> {
     Some(rest[..end].to_string())
 }
 
-/// Splits a line from its terminator ("\n", or nothing on a final unterminated line).
+/// Splits a line from its original terminator.
 fn split_eol(raw: &str) -> (&str, &str) {
-    let body = raw.strip_suffix('\n').unwrap_or(raw);
+    let body = raw
+        .strip_suffix("\r\n")
+        .or_else(|| raw.strip_suffix('\n'))
+        .unwrap_or(raw);
     (body, &raw[body.len()..])
 }
 
 /// Points the busbar image in the artifacthub.io/images annotation at the candidate; returns the
 /// new text and how many images were rewritten.
 fn rewrite_images(text: &str, candidate: &str) -> (String, usize) {
-    const HEAD: &str = "artifacthub.io/images: |\n";
-    const NAME: &str = "- name: busbar\n";
     const IMG: &str = "image: getbusbar/busbar:";
     let mut out = String::new();
     let mut count = 0;
-    let mut rest = text;
-    while let Some(i) = rest.find(HEAD) {
-        let after_head = i + HEAD.len();
-        let mut rewritten = false;
-        if let Some(t2) = rest[after_head..].trim_start().strip_prefix(NAME) {
-            if let Some(t4) = t2.trim_start().strip_prefix(IMG) {
-                let n = t4.find(|c: char| c == '\n' || c == '"').unwrap_or(t4.len());
-                if n > 0 {
-                    let tag_start = rest.len() - t4.len();
-                    out.push_str(&rest[..tag_start]);
-                    out.push_str(candidate);
-                    rest = &rest[tag_start + n..];
-                    count += 1;
-                    rewritten = true;
-                }
+    let mut header_indent = None;
+    let mut busbar_entry = false;
+    for raw in text.split_inclusive('\n') {
+        let (body, eol) = split_eol(raw);
+        let trimmed = body.trim_start();
+        let indent = body.len() - trimmed.len();
+        if trimmed == "artifacthub.io/images: |" {
+            header_indent = Some(indent);
+            busbar_entry = false;
+        } else if header_indent.is_some_and(|header| indent > header) {
+            if trimmed.starts_with("- ") {
+                busbar_entry = trimmed == "- name: busbar";
             }
+            if let Some(tag) = trimmed
+                .strip_prefix(IMG)
+                .filter(|tag| busbar_entry && !tag.is_empty())
+            {
+                let end = tag
+                    .find(|c: char| c.is_whitespace() || c == '"')
+                    .unwrap_or(tag.len());
+                out.push_str(&body[..indent + IMG.len()]);
+                out.push_str(candidate);
+                out.push_str(&tag[end..]);
+                out.push_str(eol);
+                count += 1;
+                continue;
+            }
+        } else if !trimmed.is_empty() {
+            header_indent = None;
         }
-        if !rewritten {
-            out.push_str(&rest[..after_head]);
-            rest = &rest[after_head..];
-        }
+        out.push_str(raw);
     }
-    out.push_str(rest);
     (out, count)
 }
 
-fn bump(path: &str, candidate: &str) {
-    let text = match std::fs::read_to_string(path) {
+fn valid_image_tag(tag: &str) -> bool {
+    let mut bytes = tag.bytes();
+    tag.len() <= 128
+        && bytes
+            .next()
+            .is_some_and(|b| b.is_ascii_alphanumeric() || b == b'_')
+        && bytes.all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'.' | b'-'))
+}
+
+fn bump(target: &Path, candidate: &str) {
+    let target = target
+        .canonicalize()
+        .unwrap_or_else(|e| fail(&format!("could not read {}: {e}", target.display())));
+    let path = target.display();
+    let mut lock_name = target.as_os_str().to_os_string();
+    lock_name.push(".bump-lock");
+    // Keep the lock inode in place so waiters and later processes always lock the same file.
+    let lock = OpenOptions::new()
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(lock_name)
+        .unwrap_or_else(|e| fail(&format!("could not open lock for {path}: {e}")));
+    lock.lock()
+        .unwrap_or_else(|e| fail(&format!("could not lock {path}: {e}")));
+    let text = match std::fs::read_to_string(&target) {
         Ok(t) => t,
         Err(e) => fail(&format!("could not read {path}: {e}")),
     };
@@ -244,9 +281,9 @@ fn bump(path: &str, candidate: &str) {
         );
         return;
     }
-    if candidate.contains('+') {
+    if !valid_image_tag(candidate) {
         fail(&format!(
-            "candidate {candidate:?} contains build metadata ('+'), which is not a valid OCI image tag"
+            "candidate {candidate:?} is not a valid OCI image tag"
         ));
     }
 
@@ -261,7 +298,6 @@ fn bump(path: &str, candidate: &str) {
     let mut app_done = false;
     for raw in text.split_inclusive('\n') {
         let (body, eol) = split_eol(raw);
-        let body = body.trim_end_matches('\r');
         if !version_done && parse_version_line(body).is_some() {
             out.push_str(&format!("version: {new_version}{eol}"));
             version_done = true;
@@ -280,8 +316,9 @@ fn bump(path: &str, candidate: &str) {
         );
     }
 
-    let target = std::path::Path::new(path);
-    let tmp = target.with_extension(format!("yaml.tmp.{}", process::id()));
+    let mut tmp_name = target.as_os_str().to_os_string();
+    tmp_name.push(format!(".tmp.{}", process::id()));
+    let tmp = PathBuf::from(tmp_name);
     if let Err(e) = std::fs::write(&tmp, out) {
         let _ = std::fs::remove_file(&tmp);
         fail(&format!(
@@ -289,10 +326,10 @@ fn bump(path: &str, candidate: &str) {
             tmp.display()
         ));
     }
-    if let Ok(meta) = std::fs::metadata(target) {
+    if let Ok(meta) = std::fs::metadata(&target) {
         let _ = std::fs::set_permissions(&tmp, meta.permissions());
     }
-    if let Err(e) = std::fs::rename(&tmp, target) {
+    if let Err(e) = std::fs::rename(&tmp, &target) {
         let _ = std::fs::remove_file(&tmp);
         fail(&format!("could not replace {path}: {e}"));
     }
@@ -302,19 +339,25 @@ fn bump(path: &str, candidate: &str) {
     );
 }
 
+fn version_arg(arg: &OsStr) -> &str {
+    arg.to_str()
+        .unwrap_or_else(|| die("version argument must be valid Unicode"))
+}
+
 fn main() {
-    let args: Vec<String> = std::env::args().skip(1).collect();
+    let args: Vec<_> = std::env::args_os().skip(1).collect();
     if args.len() == 2 && args[0] == "--validate" {
-        parse_semver(&args[1]);
+        parse_semver(version_arg(&args[1]));
         process::exit(0);
     }
     if args.len() == 3 && args[0] == "--is-newer" {
-        let candidate = parse_semver(&args[2]);
-        let current = parse_semver(&args[1]);
+        let candidate = parse_semver(version_arg(&args[2]));
+        let current = parse_semver(version_arg(&args[1]));
         process::exit(if candidate > current { 0 } else { 1 });
     }
-    if args.len() != 2 || args[0].starts_with("--") {
+    if args.len() != 2 || args[0].as_encoded_bytes().starts_with(b"--") {
         die(USAGE);
     }
-    bump(&args[0], &args[1]);
+    let path = PathBuf::from(&args[0]);
+    bump(&path, version_arg(&args[1]));
 }

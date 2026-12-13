@@ -1,4 +1,5 @@
-{{- if not .Values.governance.enabled -}}
+{{- if and (not .Values.governance.enabled) (not .Values.governance.workloadPaused) -}}
+{{- include "busbar.validateHandoff" . -}}
 apiVersion: apps/v1
 kind: Deployment
 metadata:

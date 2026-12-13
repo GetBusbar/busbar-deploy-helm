@@ -15,3 +15,6 @@ charts/**/Chart.lock
 # Rust CI checks
 tools/ci-checks/target/
 .cargo-home/
+
+# Bump helper lock inode (retained so concurrent callers always lock the same file)
+*.bump-lock
