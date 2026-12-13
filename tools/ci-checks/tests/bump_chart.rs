@@ -235,7 +235,7 @@ fn unix_paths_may_have_non_unicode_bytes_but_versions_may_not() {
     fs::create_dir_all(&dir).unwrap();
     let path = dir.join(&invalid);
     let before = "version: 0.3.0\nappVersion: \"1.6.0\"\n";
-    fs::write(&path, before).unwrap();
+    let created = fs::write(&path, before).is_ok();
     let malformed = Command::new(env!("CARGO_BIN_EXE_bump-chart"))
         .arg(&path)
         .arg(&invalid)
@@ -243,14 +243,23 @@ fn unix_paths_may_have_non_unicode_bytes_but_versions_may_not() {
         .unwrap();
     assert_eq!(malformed.status.code(), Some(2));
     assert!(String::from_utf8_lossy(&malformed.stderr).contains("valid Unicode"));
-    assert_eq!(fs::read_to_string(&path).unwrap(), before);
+    if created {
+        assert_eq!(fs::read_to_string(&path).unwrap(), before);
+    }
     let valid = Command::new(env!("CARGO_BIN_EXE_bump-chart"))
         .arg(&path)
         .arg("1.6.1")
         .output()
         .unwrap();
-    assert!(valid.status.success());
-    assert!(fs::read_to_string(&path).unwrap().contains("1.6.1"));
+    if created {
+        assert!(valid.status.success());
+        assert!(fs::read_to_string(&path).unwrap().contains("1.6.1"));
+    } else {
+        // APFS rejects non-UTF-8 filenames at the filesystem layer; bump-chart must
+        // report the OS error with exit status 1 rather than panicking in arg parsing.
+        assert_eq!(valid.status.code(), Some(1));
+        assert!(!String::from_utf8_lossy(&valid.stderr).contains("panicked"));
+    }
     fs::remove_dir_all(dir).unwrap();
 }
 
