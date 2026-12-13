@@ -74,22 +74,72 @@ fn job_body(text: &str, name: &str) -> String {
         .unwrap_or_else(|| panic!("job {name} not found"))
 }
 
-/// The tags listed on a `tags: [a, b]` line, if the line is one.
-fn tags_of(line: &str) -> Option<Vec<String>> {
-    let rest = line.trim_start().strip_prefix("tags:")?;
-    let rest = rest.trim_start().strip_prefix('[')?;
-    let end = rest.find(']')?;
-    Some(
-        rest[..end]
-            .split(',')
-            .map(|t| {
-                t.trim()
-                    .trim_matches('"')
-                    .replace("${BUSBAR_POOL_SUFFIX}", "")
-                    .to_string()
-            })
-            .collect(),
-    )
+/// Read job-local tags from a flow list or a block list.
+fn tags_of(body: &str) -> Result<Vec<String>, &'static str> {
+    let mut lines = body.lines().filter_map(|line| {
+        let content = line.split('#').next()?.trim_end();
+        let trimmed = content.trim_start();
+        (!trimmed.is_empty()).then_some((content.len() - trimmed.len(), trimmed))
+    });
+    let indent = lines.clone().map(|(indent, _)| indent).min().unwrap_or(0);
+    let rest = lines
+        .by_ref()
+        .filter(|&(depth, _)| depth == indent)
+        .find_map(|(_, line)| line.strip_prefix("tags:").map(str::trim))
+        .ok_or("missing tags")?;
+    let tags: Vec<&str> = if rest.is_empty() {
+        lines
+            .take_while(|&(depth, line)| depth > indent || line.starts_with("- "))
+            .map(|(_, line)| line.strip_prefix("- ").ok_or("invalid tags block list"))
+            .collect::<Result<_, _>>()?
+    } else {
+        let list = rest
+            .strip_prefix('[')
+            .and_then(|rest| rest.strip_suffix(']'))
+            .ok_or("unsupported tags syntax")?;
+        list.split_terminator(',').collect()
+    };
+    if tags.is_empty() {
+        return Err("expected at least one runner tag");
+    }
+    Ok(tags
+        .into_iter()
+        .map(|tag| {
+            tag.trim()
+                .trim_matches(['"', '\''])
+                .replace("${BUSBAR_POOL_SUFFIX}", "")
+        })
+        .collect())
+}
+
+fn validate_runner_tags(text: &str, allowed: &[&str]) -> Result<(), String> {
+    for (name, body) in jobs(text) {
+        if name.starts_with('.')
+            || [
+                "default",
+                "include",
+                "stages",
+                "variables",
+                "workflow",
+                "spec",
+                "image",
+                "services",
+                "before_script",
+                "after_script",
+                "cache",
+            ]
+            .contains(&name.as_str())
+        {
+            continue;
+        }
+        let tags = tags_of(&body).map_err(|error| format!("{name}: {error}"))?;
+        for tag in tags {
+            if !allowed.contains(&tag.as_str()) {
+                return Err(format!("{name}: unknown runner tag {tag:?}"));
+            }
+        }
+    }
+    Ok(())
 }
 
 fn has_line(body: &str, key: &str, value: &str) -> bool {
@@ -217,37 +267,37 @@ fn carried_jobs_say_why_in_a_comment() {
 
 #[test]
 fn every_job_tag_is_in_the_class_set() {
-    let text = ci_text();
-    for (name, body) in jobs(&text) {
-        for line in body.lines() {
-            if !line.starts_with("  tags:") {
-                continue;
-            }
-            for tag in tags_of(line).unwrap_or_default() {
-                assert!(ON_PREM_TAGS.contains(&tag.as_str()), "{name}: {tag}");
-            }
-        }
-    }
+    validate_runner_tags(&ci_text(), &ON_PREM_TAGS).unwrap();
 }
 
 #[test]
 fn every_job_tag_is_served_by_a_live_runner() {
-    let text = ci_text();
-    let mut groups = 0;
-    for line in text.lines() {
-        if !(line.starts_with(' ') || line.starts_with('\t')) {
-            continue;
-        }
-        if let Some(tags) = tags_of(line) {
-            groups += 1;
-            for tag in tags {
-                assert!(LIVE_TAGS.contains(&tag.as_str()), "{tag}");
-            }
-        }
-    }
-    assert!(
-        groups >= 2,
-        "expected chart-tests and chart-install to carry tags"
+    validate_runner_tags(&ci_text(), &LIVE_TAGS).unwrap();
+}
+
+#[test]
+fn runner_tag_validation_checks_block_lists() {
+    let ci = "chart-publish:\n  tags:\n    - native-protected\n  script: [publish]\n";
+    assert_eq!(validate_runner_tags(ci, &LIVE_TAGS), Ok(()));
+    assert_eq!(
+        validate_runner_tags(
+            &ci.replace("native-protected", "native-protcted"),
+            &LIVE_TAGS
+        ),
+        Err("chart-publish: unknown runner tag \"native-protcted\"".into())
+    );
+}
+
+#[test]
+fn runner_tag_validation_requires_tags_for_every_job() {
+    let ci = "first:\n  tags: [native]\n  script: [test]\nsecond:\n  script: [publish]\n";
+    assert_eq!(
+        validate_runner_tags(ci, &LIVE_TAGS),
+        Err("second: missing tags".into())
+    );
+    assert_eq!(
+        validate_runner_tags("job:\n  tags: []\n  script: [test]\n", &LIVE_TAGS),
+        Err("job: expected at least one runner tag".into())
     );
 }
 

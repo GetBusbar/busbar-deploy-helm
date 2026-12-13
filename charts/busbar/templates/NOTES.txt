@@ -1,5 +1,10 @@
-{{- $dataServiceName := include "busbar.serviceName" (dict "root" . "suffix" "-data") -}}
 busbar {{ .Chart.AppVersion }} has been deployed as release "{{ .Release.Name }}".
+
+{{- if .Values.governance.workloadPaused }}
+The workload is paused for a mode transition. Wait for the outgoing controller
+and all its pods to terminate before upgrading to the target chart and mode.
+{{- else }}
+{{- $dataServiceName := include "busbar.serviceName" (dict "root" . "suffix" "-data") }}
 
 WORKLOAD
 --------
@@ -113,3 +118,4 @@ CONFIG MUTABILITY
 
 Run the bundled health test any time:
   helm test {{ .Release.Name }} -n {{ .Release.Namespace }}
+{{- end }}

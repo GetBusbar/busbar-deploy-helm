@@ -37,7 +37,7 @@ Create chart name and version as used by the chart label.
 Common labels
 */}}
 {{- define "busbar.labels" -}}
-helm.sh/chart: {{ include "busbar.chart" . }}
+helm.sh/chart: {{ include "busbar.chart" . | quote }}
 {{ include "busbar.selectorLabels" . }}
 {{- if .Chart.AppVersion }}
 {{- $label := regexReplaceAll "[^A-Za-z0-9_.-]" .Chart.AppVersion "_" | trunc 63 | trimAll "_.-" -}}
@@ -45,15 +45,15 @@ helm.sh/chart: {{ include "busbar.chart" . }}
 app.kubernetes.io/version: {{ $label | quote }}
 {{- end }}
 {{- end }}
-app.kubernetes.io/managed-by: {{ .Release.Service }}
+app.kubernetes.io/managed-by: {{ .Release.Service | quote }}
 {{- end }}
 
 {{/*
 Selector labels
 */}}
 {{- define "busbar.selectorLabels" -}}
-app.kubernetes.io/name: {{ include "busbar.name" . }}
-app.kubernetes.io/instance: {{ .Release.Name }}
+app.kubernetes.io/name: {{ include "busbar.name" . | quote }}
+app.kubernetes.io/instance: {{ .Release.Name | quote }}
 {{- end }}
 
 {{/*
@@ -214,10 +214,11 @@ so a longer name renders but never creates a pod.
 {{- .Values.governance.statefulSetNameOverride -}}
 {{- else -}}
 {{- $name := include "busbar.fullnameUntruncated" . -}}
-{{- if gt (len $name) 52 -}}
-{{- printf "%s-%s" ($name | trunc 41 | trimAll ".-") ($name | sha256sum | trunc 10) -}}
+{{- if or (gt (len $name) 52) (not (regexMatch "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$" $name)) -}}
+{{- $prefix := regexReplaceAll "[^a-z0-9-]+" (lower $name) "-" | trunc 41 | trimAll "-" | default "busbar" -}}
+{{- printf "%s-%s" $prefix ($name | sha256sum | trunc 10) -}}
 {{- else -}}
-{{- $name | trimSuffix "-" -}}
+{{- $name -}}
 {{- end -}}
 {{- end -}}
 {{- end -}}
@@ -231,11 +232,15 @@ so a longer name renders but never creates a pod.
 {{- .Values.governance.dbPath | default "/var/lib/busbar/governance.db" -}}
 {{- end -}}
 
-{{/* Preserve valid Service names and hash identities that require normalization. */}}
+{{/* Preserve valid Service names and hash identities that require normalization or shortening. */}}
 {{- define "busbar.serviceName" -}}
+{{- $settings := get .root.Values.service (trimPrefix "-" .suffix) | default dict -}}
+{{- if $settings.nameOverride -}}
+{{- $settings.nameOverride -}}
+{{- else -}}
 {{- $limit := int (sub 63 (len .suffix)) -}}
-{{- $name := include "busbar.fullname" .root | trunc $limit | trimSuffix "-" -}}
-{{- if not (regexMatch "^[a-z][a-z0-9-]*$" $name) -}}
+{{- $name := include "busbar.fullname" .root -}}
+{{- if or (gt (len $name) $limit) (not (regexMatch "^[a-z]([a-z0-9-]*[a-z0-9])?$" $name)) -}}
 {{- $identity := include "busbar.fullnameUntruncated" .root -}}
 {{- $name = regexReplaceAll "[^a-z0-9-]+" (lower $identity) "-" | trimAll "-" -}}
 {{- if not (regexMatch "^[a-z]" $name) -}}{{- $name = printf "busbar-%s" $name -}}{{- end -}}
@@ -243,24 +248,20 @@ so a longer name renders but never creates a pod.
 {{- end -}}
 {{- printf "%s%s" $name .suffix -}}
 {{- end -}}
+{{- end -}}
 
-{{/* On a live upgrade, require the outgoing controller and its pods to be gone. */}}
+{{/* Block a live upgrade while the outgoing controller still exists. */}}
 {{- define "busbar.validateHandoff" -}}
 {{- if and .Release.IsUpgrade (not .Values.governance.workloadPaused) -}}
 {{- $kind := ternary "Deployment" "StatefulSet" .Values.governance.enabled -}}
-{{- $owner := ternary "ReplicaSet" "StatefulSet" .Values.governance.enabled -}}
-{{- $message := printf "governance mode switch requires governance.workloadPaused=true in the outgoing mode and deletion of the outgoing %s and its pods before continuing" $kind -}}
-{{- range (lookup "apps/v1" $kind .Release.Namespace "").items -}}
-{{- if eq (get (.metadata.labels | default dict) "app.kubernetes.io/instance") $.Release.Name -}}
-{{- fail $message -}}
+{{- $name := "" -}}
+{{- if .Values.governance.enabled -}}
+{{- $name = include "busbar.fullname" . -}}
+{{- else -}}
+{{- $name = include "busbar.statefulSetName" . -}}
 {{- end -}}
-{{- end -}}
-{{- range (lookup "v1" "Pod" .Release.Namespace "").items -}}
-{{- if eq (get (.metadata.labels | default dict) "app.kubernetes.io/instance") $.Release.Name -}}
-{{- range .metadata.ownerReferences -}}
-{{- if and .controller (eq .kind $owner) -}}{{- fail $message -}}{{- end -}}
-{{- end -}}
-{{- end -}}
+{{- if lookup "apps/v1" $kind .Release.Namespace $name -}}
+{{- fail (printf "governance mode switch requires governance.workloadPaused=true in the outgoing mode and deletion of the outgoing %s %s and its pods before continuing" $kind $name) -}}
 {{- end -}}
 {{- end -}}
 {{- end -}}

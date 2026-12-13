@@ -3,14 +3,14 @@
 apiVersion: apps/v1
 kind: StatefulSet
 metadata:
-  name: {{ include "busbar.statefulSetName" . }}
+  name: {{ include "busbar.statefulSetName" . | quote }}
   labels:
     {{- include "busbar.labels" . | nindent 4 }}
 spec:
   # Governance owns single-writer store state; horizontal scale of a shared
   # store is unsupported. replicas is pinned to 1.
   replicas: 1
-  serviceName: {{ include "busbar.serviceName" (dict "root" . "suffix" "-headless") }}
+  serviceName: {{ include "busbar.serviceName" (dict "root" . "suffix" "-headless") | quote }}
   selector:
     matchLabels:
       {{- include "busbar.selectorLabels" . | nindent 6 }}

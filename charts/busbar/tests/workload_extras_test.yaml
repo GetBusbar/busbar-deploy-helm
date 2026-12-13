@@ -8,6 +8,7 @@ templates:
   - deployment.yaml
   - configmap.yaml
   - secret.yaml
+  - tests/test-connection.yaml
 values:
   - ../ci/default-values.yaml
 tests:
@@ -114,7 +115,57 @@ tests:
       - equal:
           path: stringData["NO"]
           value: test-key
+  - it: hashes the final b in a 59-character fullname for the data Service
+    template: service-data.yaml
+    set:
+      fullnameOverride: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaab
+    asserts:
+      - equal:
+          path: metadata.name
+          value: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa-e06b56142e-data
+  - it: hashes the final c in a 59-character fullname for the data Service
+    template: service-data.yaml
+    set:
+      fullnameOverride: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaac
+    asserts:
+      - equal:
+          path: metadata.name
+          value: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa-c4eddee1da-data
+  - it: retains an existing data Service name when explicitly set
+    template: service-data.yaml
+    set:
+      service.data.nameOverride: "on"
+    asserts:
+      - equal:
+          path: metadata.name
+          value: "on"
+  - it: preserves a YAML-sensitive release name in labels and selectors
+    release:
+      name: "on"
+    asserts:
+      - equal:
+          path: metadata.labels["app.kubernetes.io/instance"]
+          value: "on"
+        template: deployment.yaml
+      - equal:
+          path: spec.selector.matchLabels["app.kubernetes.io/instance"]
+          value: "on"
+        template: deployment.yaml
+      - equal:
+          path: metadata.labels["app.kubernetes.io/instance"]
+          value: "on"
+        template: service-data.yaml
+      - equal:
+          path: spec.selector["app.kubernetes.io/instance"]
+          value: "on"
+        template: service-data.yaml
+      - equal:
+          path: metadata.labels["app.kubernetes.io/instance"]
+          value: "on"
+        template: tests/test-connection.yaml
   - it: removes the outgoing Deployment and HPA while paused
+    release:
+      upgrade: true
     set:
       autoscaling.enabled: true
       governance.workloadPaused: true

@@ -2,7 +2,7 @@
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
-  name: {{ include "busbar.serviceName" (dict "root" . "suffix" "-admin") }}
+  name: {{ include "busbar.serviceName" (dict "root" . "suffix" "-admin") | quote }}
   labels:
     {{- include "busbar.labels" . | nindent 4 }}
 spec:
