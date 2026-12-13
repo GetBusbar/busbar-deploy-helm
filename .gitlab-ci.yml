@@ -1,5 +1,5 @@
 default:
-  timeout: 3h # GitLab counts the dispatcher queue plus the run; the 15-minute run budget is enforced by the dispatcher (W-DISPATCH), not here
+  timeout: 3h # GitLab counts the dispatcher queue plus the run; the dispatcher records runs over its 15-minute budget
 
 stages: [test, publish]
 
@@ -38,7 +38,7 @@ chart-tests:
   after_script:
     - *tools_cleanup
   script:
-    - |   # no job or default timeout below 3h: the dispatcher claims every job and a claimed job's GitLab timeout starts at the claim (queue plus run); the 15-minute run budget is the dispatcher's (W-DISPATCH)
+    - |   # no job or default timeout below 3h: a claimed job's GitLab timeout starts at the claim (queue plus run)
       bad=$(awk '/^[[:space:]]*#/ { next } /^[[:space:]]*timeout:[[:space:]]*["0-9]/ && $0 !~ /timeout:[[:space:]]*"?([3-9]|[1-9][0-9]+)[[:space:]]*(h|hours?)([[:space:]"]|$)/ { print FILENAME":"FNR": "$0 }' .gitlab-ci.yml)
       if [ -n "$bad" ]; then echo "FAIL: a timeout below 3h (write it in hours, 3h or more):"; echo "$bad"; exit 1; fi
     - |   # protected-ref pipelines must take protected runners: a literal unprotected class tag (native, linux, x86) in this CI YAML is refused
@@ -66,7 +66,7 @@ chart-tests:
 # CARRIED TO rc.1: needs a real kubelet (kind needs a privileged Docker daemon, which no on-prem pool admits).
 # Commissioning only: start a web pipeline with RUN_CHART_INSTALL=true to expose the manual job.
 # Normal push/MR pipelines contain chart-tests only. This still needs privileged Docker on arm;
-# the current on-prem pool cannot supply it. Opting in does not waive that qualification prerequisite.
+# the current on-prem pool cannot supply it. The full startup window can exceed the dispatcher's 15-minute reporting threshold.
 chart-install:
   stage: test
   tags: ["linux${BUSBAR_POOL_SUFFIX}"] # f4: kind needs a Docker daemon and the job boots Linux pods, so it runs Linux code on a Linux VM

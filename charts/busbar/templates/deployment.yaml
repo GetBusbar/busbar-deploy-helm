@@ -3,7 +3,7 @@
 apiVersion: apps/v1
 kind: Deployment
 metadata:
-  name: {{ include "busbar.fullname" . }}
+  name: {{ include "busbar.fullname" . | quote }}
   labels:
     {{- include "busbar.labels" . | nindent 4 }}
 spec:

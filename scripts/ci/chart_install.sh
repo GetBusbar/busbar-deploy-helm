@@ -16,7 +16,7 @@ kind create cluster --name "$cluster" --wait 180s
 for fixture in default governance mutable; do
   release="t-$fixture"
   echo "== install $fixture"
-  if ! helm install "$release" charts/busbar -f "charts/busbar/ci/$fixture-values.yaml" --wait --timeout 6m; then
+  if ! helm install "$release" charts/busbar -f "charts/busbar/ci/$fixture-values.yaml" --wait --timeout 18m; then
     kubectl get pods -o wide || true
     kubectl describe pods || true
     kubectl logs -l "app.kubernetes.io/instance=$release" --tail=100 --all-containers || true

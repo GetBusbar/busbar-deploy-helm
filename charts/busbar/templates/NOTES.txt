@@ -89,7 +89,9 @@ ADMIN PLANE (port 8081)
   To EXPOSE the admin plane cluster-wide, set service.admin.enabled=true. Because
   busbar refuses to boot with a non-loopback admin listener that lacks mTLS, you
   must ALSO enable mTLS:
-    --set adminTLS.enabled=true
+    --set service.admin.enabled=true --set adminTLS.enabled=true \
+    --set adminTLS.existingSecret=<server-tls-secret> \
+    --set adminTLS.clientCASecret=<client-ca-secret>
 {{- end }}
 
 CONFIG MUTABILITY

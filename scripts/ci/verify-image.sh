@@ -35,7 +35,7 @@ request() {
 
 # Fetch with the same anonymous pull credentials available to chart users.
 manifest_status() (
-  local repo="$1" tag="$2" token work status digest
+  local repo="$1" tag="$2" token work status digest children child_status
   local url="https://registry-1.docker.io/v2/$repo"
   token="$(request --fail \
     "https://auth.docker.io/token?service=registry.docker.io&scope=repository:${repo}:pull" \
@@ -47,15 +47,29 @@ manifest_status() (
     -H "@$work/auth" -H "Accept: ${ACCEPT}" "$url/manifests/$tag")" || return 1
   if [ "$status" = 200 ]; then
     if jq -e '.manifests | type == "array"' "$work/manifest" >/dev/null; then
-      jq -e --arg expected "$platforms" '
+      if children=$(jq -er --arg expected "$platforms" '
         select(.schemaVersion == 2)
         | [.manifests[]
            | select(.mediaType == "application/vnd.oci.image.manifest.v1+json"
                     or .mediaType == "application/vnd.docker.distribution.manifest.v2+json")
            | select(.digest | test("^sha256:[a-f0-9]{64}$"))
-           | .platform | "\(.os)/\(.architecture)"] as $actual
-        | ($expected | split(",")) - $actual | length == 0
-      ' "$work/manifest" >/dev/null || status=200/platform-mismatch
+           | {digest, platform: "\(.platform.os)/\(.platform.architecture)"}] as $actual
+        | [($expected | split(",") | unique[]) as $platform
+           | first($actual[] | select(.platform == $platform) | .digest) // null]
+        | select(all(.[]; . != null))
+        | unique[]
+      ' "$work/manifest"); then
+        while IFS= read -r digest; do
+          child_status="$(request --head -o /dev/null -w '%{http_code}' \
+            -H "@$work/auth" -H "Accept: ${ACCEPT}" "$url/manifests/$digest")" || return 1
+          if [ "$child_status" != 200 ]; then
+            status="200/child-missing/$child_status"
+            break
+          fi
+        done <<< "$children"
+      else
+        status=200/platform-mismatch
+      fi
     else
       digest=$(jq -er 'select(.schemaVersion == 2 and (.layers | type == "array"))
         | .config.digest | select(test("^sha256:[a-f0-9]{64}$"))' "$work/manifest") || return 1

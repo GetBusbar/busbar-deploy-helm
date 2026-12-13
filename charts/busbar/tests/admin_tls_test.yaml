@@ -10,12 +10,97 @@ templates:
   - configmap.yaml
   - secret.yaml
   - certificate.yaml
+  - serviceaccount.yaml
+  - service-admin.yaml
+  - service-data.yaml
 values:
   - ../ci/default-values.yaml
 capabilities:
   apiVersions:
     - cert-manager.io/v1
 tests:
+  - it: preserves boolean-like names and references as strings
+    release:
+      namespace: busbar-test
+    set:
+      fullnameOverride: "on"
+      serviceAccount.name: "on"
+      service.admin.enabled: true
+      service.admin.nameOverride: "on"
+      service.data.nameOverride: "off"
+      adminTLS.enabled: true
+      adminTLS.clientCASecret: "yes"
+      adminTLS.certManager.enabled: true
+      adminTLS.certManager.issuerRef.name: "no"
+    asserts:
+      - equal:
+          path: metadata.name
+          value: "on"
+        template: deployment.yaml
+      - equal:
+          path: spec.template.spec.serviceAccountName
+          value: "on"
+        template: deployment.yaml
+      - contains:
+          path: spec.template.spec.volumes
+          content:
+            name: config
+            configMap:
+              name: "on"
+        template: deployment.yaml
+      - contains:
+          path: spec.template.spec.volumes
+          content:
+            name: admin-tls
+            secret:
+              secretName: "on-tls"
+        template: deployment.yaml
+      - contains:
+          path: spec.template.spec.volumes
+          content:
+            name: admin-ca
+            secret:
+              secretName: "yes"
+        template: deployment.yaml
+      - equal:
+          path: metadata.name
+          value: "on"
+        template: serviceaccount.yaml
+      - equal:
+          path: metadata.name
+          value: "on"
+        template: service-admin.yaml
+      - equal:
+          path: metadata.name
+          value: "off"
+        template: service-data.yaml
+      - equal:
+          path: metadata.name
+          value: "on"
+        template: configmap.yaml
+      - equal:
+          path: metadata.name
+          value: "on"
+        template: secret.yaml
+      - equal:
+          path: metadata.name
+          value: "on"
+        template: certificate.yaml
+      - equal:
+          path: spec.secretName
+          value: "on-tls"
+        template: certificate.yaml
+      - equal:
+          path: spec.dnsNames
+          value:
+            - "on"
+            - "on.busbar-test.svc"
+            - "on.busbar-test.svc.cluster.local"
+        template: certificate.yaml
+      - equal:
+          path: spec.issuerRef.name
+          value: "no"
+        template: certificate.yaml
   - it: default keeps the admin plane on loopback and mounts no admin cert
     template: deployment.yaml
     asserts:

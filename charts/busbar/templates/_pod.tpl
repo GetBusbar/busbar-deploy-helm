@@ -40,7 +40,7 @@ spec:
   imagePullSecrets:
     {{- toYaml . | nindent 4 }}
   {{- end }}
-  serviceAccountName: {{ include "busbar.serviceAccountName" . }}
+  serviceAccountName: {{ include "busbar.serviceAccountName" . | quote }}
   automountServiceAccountToken: false
   securityContext:
     {{- toYaml .Values.podSecurityContext | nindent 4 }}
@@ -57,7 +57,7 @@ spec:
       {{- if or (and .Values.secrets.create .Values.secrets.data) .Values.secrets.existingSecret }}
       envFrom:
         - secretRef:
-            name: {{ .Values.secrets.existingSecret | default $fullName }}
+            name: {{ .Values.secrets.existingSecret | default $fullName | quote }}
       {{- end }}
       ports:
         - name: data
@@ -140,23 +140,27 @@ spec:
   volumes:
     - name: config
       configMap:
-        name: {{ .Values.existingConfigMap | default $fullName }}
+        name: {{ .Values.existingConfigMap | default $fullName | quote }}
     - name: tmp
       emptyDir: {}
     {{- if .Values.adminTLS.enabled }}
     - name: admin-tls
       secret:
-        secretName: {{ if .Values.adminTLS.certManager.enabled }}{{ include "busbar.serviceName" (dict "root" . "suffix" "-admin") }}-tls{{ else }}{{ .Values.adminTLS.existingSecret }}{{ end }}
+        {{- if .Values.adminTLS.certManager.enabled }}
+        secretName: {{ include "busbar.adminCertificateSecretName" . | quote }}
+        {{- else }}
+        secretName: {{ .Values.adminTLS.existingSecret | quote }}
+        {{- end }}
     {{- if .Values.adminTLS.clientCASecret }}
     - name: admin-ca
       secret:
-        secretName: {{ .Values.adminTLS.clientCASecret }}
+        secretName: {{ .Values.adminTLS.clientCASecret | quote }}
     {{- end }}
     {{- end }}
     {{- if .Values.dataTLS.enabled }}
     - name: data-tls
       secret:
-        secretName: {{ .Values.dataTLS.existingSecret }}
+        secretName: {{ .Values.dataTLS.existingSecret | quote }}
     {{- end }}
     {{- with .Values.extraVolumes }}
     {{- toYaml . | nindent 4 }}

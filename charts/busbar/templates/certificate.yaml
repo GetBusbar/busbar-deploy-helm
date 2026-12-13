@@ -6,11 +6,11 @@
 apiVersion: cert-manager.io/v1
 kind: Certificate
 metadata:
-  name: {{ $adminServiceName }}
+  name: {{ $adminServiceName | quote }}
   labels:
     {{- include "busbar.labels" . | nindent 4 }}
 spec:
-  secretName: {{ $adminServiceName }}-tls
+  secretName: {{ include "busbar.adminCertificateSecretName" . | quote }}
   duration: 2160h
   renewBefore: 360h
   privateKey:
@@ -19,11 +19,11 @@ spec:
   usages:
     - server auth
   dnsNames:
-    - {{ $adminServiceName }}
-    - {{ $adminServiceName }}.{{ .Release.Namespace }}.svc
-    - {{ $adminServiceName }}.{{ .Release.Namespace }}.svc.cluster.local
+    - {{ $adminServiceName | quote }}
+    - {{ printf "%s.%s.svc" $adminServiceName .Release.Namespace | quote }}
+    - {{ printf "%s.%s.svc.cluster.local" $adminServiceName .Release.Namespace | quote }}
   issuerRef:
-    name: {{ required "adminTLS.certManager.issuerRef.name is required when certManager is enabled" .Values.adminTLS.certManager.issuerRef.name }}
+    name: {{ required "adminTLS.certManager.issuerRef.name is required when certManager is enabled" .Values.adminTLS.certManager.issuerRef.name | quote }}
     kind: {{ .Values.adminTLS.certManager.issuerRef.kind }}
     group: cert-manager.io
 {{- end }}

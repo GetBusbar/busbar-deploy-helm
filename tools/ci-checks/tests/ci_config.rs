@@ -34,40 +34,80 @@ fn ci_text() -> String {
     repo_file(".gitlab-ci.yml")
 }
 
-/// Top-level `name:` blocks (a bare key with an indented body) as (name, body).
-fn jobs(text: &str) -> Vec<(String, String)> {
-    let mut out: Vec<(String, String)> = Vec::new();
-    let mut cur: Option<(String, String)> = None;
+fn mapping_key(key: &str) -> Option<&str> {
+    let key = key.trim_end();
+    for quote in ['"', '\''] {
+        if let Some(name) = key.strip_prefix(quote) {
+            return name
+                .strip_suffix(quote)
+                .filter(|name| !name.is_empty() && !name.contains([quote, '\\']));
+        }
+    }
+    (!key.is_empty()
+        && key
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '.' | '-')))
+    .then_some(key)
+}
+
+fn job_field(line: &str) -> bool {
+    let (key, _) = line.trim_start().split_once(':').unwrap_or_default();
+    matches!(mapping_key(key), Some("script" | "trigger" | "extends"))
+}
+
+/// Read top-level blocks, reporting unsupported keys with job bodies.
+fn jobs(text: &str) -> Result<Vec<(String, String)>, String> {
+    let mut blocks = Vec::new();
+    let mut header = "";
+    let mut body = String::new();
     for line in text.lines() {
-        let indented = line.starts_with(' ') || line.starts_with('\t') || line.trim().is_empty();
-        if indented {
-            if let Some((_, body)) = cur.as_mut() {
-                body.push_str(line);
-                body.push('\n');
-            }
+        if line.trim_start().starts_with('#') {
             continue;
         }
-        if let Some(job) = cur.take() {
-            out.push(job);
-        }
-        if let Some(name) = line.trim_end().strip_suffix(':') {
-            let ok = !name.is_empty()
-                && name
-                    .chars()
-                    .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '.' || c == '-');
-            if ok {
-                cur = Some((name.to_string(), String::new()));
-            }
+        if line.trim().is_empty() || line.starts_with([' ', '\t']) {
+            body.push_str(line);
+            body.push('\n');
+        } else {
+            blocks.push((header, std::mem::take(&mut body)));
+            header = line;
         }
     }
-    if let Some(job) = cur.take() {
-        out.push(job);
+    blocks.push((header, body));
+
+    let mut out = Vec::new();
+    for (header, body) in blocks {
+        // A quoted key can contain a colon. Find the separator after its closing quote.
+        let key_end = match header.chars().next() {
+            Some(quote @ ('"' | '\'')) => header[1..].find(quote).map_or(0, |index| index + 2),
+            _ => 0,
+        };
+        let (key, tail) = header[key_end..]
+            .split_once(':')
+            .map_or(("", ""), |(rest, tail)| {
+                (&header[..key_end + rest.len()], tail)
+            });
+        let mut tail = tail.trim_start();
+        if tail.starts_with('&') {
+            tail = tail
+                .split_once(char::is_whitespace)
+                .map_or("", |(_, rest)| rest.trim_start());
+        }
+        if let Some(name) = mapping_key(key).filter(|_| tail.is_empty() || tail.starts_with('#')) {
+            out.push((name.to_owned(), body));
+        } else if body.lines().any(job_field)
+            || tail
+                .strip_prefix('{')
+                .is_some_and(|fields| fields.split(',').any(job_field))
+        {
+            return Err(format!("unsupported CI job key: {header}"));
+        }
     }
-    out
+    Ok(out)
 }
 
 fn job_body(text: &str, name: &str) -> String {
     jobs(text)
+        .unwrap()
         .into_iter()
         .find(|(n, _)| n == name)
         .map(|(_, b)| b)
@@ -113,7 +153,7 @@ fn tags_of(body: &str) -> Result<Vec<String>, &'static str> {
 }
 
 fn validate_runner_tags(text: &str, allowed: &[&str]) -> Result<(), String> {
-    for (name, body) in jobs(text) {
+    for (name, body) in jobs(text)? {
         if name.starts_with('.')
             || [
                 "default",
@@ -186,12 +226,45 @@ fn real_install_proof_remains() {
         "kind create cluster --name \"$cluster\" --wait 180s",
         "for fixture in default governance mutable; do",
         "helm install \"$release\" charts/busbar",
-        "--wait --timeout 6m",
         "helm test \"$release\" --timeout 3m",
         "helm uninstall \"$release\" --wait",
     ] {
         assert!(body.contains(command), "{command}");
     }
+    let timeout_minutes: u64 = body
+        .lines()
+        .find(|line| line.contains("helm install "))
+        .and_then(|line| line.split_once("--wait --timeout "))
+        .and_then(|(_, tail)| tail.split_whitespace().next())
+        .and_then(|duration| duration.trim_end_matches(';').strip_suffix('m'))
+        .expect("install timeout in minutes")
+        .parse()
+        .expect("numeric install timeout");
+    let values = repo_file("charts/busbar/values.yaml");
+    let startup_probe = values
+        .split_once("\nstartupProbe:\n")
+        .expect("startupProbe defaults")
+        .1;
+    let probe_value = |key: &str| -> u64 {
+        startup_probe
+            .lines()
+            .take_while(|line| line.starts_with(' '))
+            .find_map(|line| {
+                let (name, value) = line.trim().split_once(':')?;
+                (name == key).then_some(value.trim())
+            })
+            .unwrap_or_else(|| panic!("missing startupProbe.{key}"))
+            .parse()
+            .unwrap_or_else(|_| panic!("non-numeric startupProbe.{key}"))
+    };
+    let budget =
+        200 + 105 * probe_value("conditionalRecordsPlanes") + probe_value("extraBudgetSeconds");
+    let probe_window = budget.div_ceil(probe_value("periodSeconds")) * probe_value("periodSeconds");
+    let timeout_seconds = timeout_minutes * 60;
+    assert!(
+        timeout_seconds >= 1020 && timeout_seconds > probe_window,
+        "install timeout {timeout_seconds}s must be at least 1020s and exceed the startup probe window of {probe_window}s"
+    );
 }
 
 #[test]
@@ -285,6 +358,33 @@ fn runner_tag_validation_checks_block_lists() {
             &LIVE_TAGS
         ),
         Err("chart-publish: unknown runner tag \"native-protcted\"".into())
+    );
+}
+
+#[test]
+fn runner_tag_validation_checks_quoted_job_keys() {
+    for key in [r#""extra-check""#, "'extra-check'"] {
+        let ci =
+            format!("{key}: # runnable job\n  tags:\n    - native-protcted\n  script: [test]\n");
+        assert_eq!(
+            validate_runner_tags(&ci, &LIVE_TAGS),
+            Err("extra-check: unknown runner tag \"native-protcted\"".into())
+        );
+    }
+}
+
+#[test]
+fn runner_tag_validation_rejects_unsupported_job_keys() {
+    for field in ["script", "trigger", "extends"] {
+        let ci = format!("extra check:\n  {field}: test\n");
+        assert_eq!(
+            validate_runner_tags(&ci, &LIVE_TAGS),
+            Err("unsupported CI job key: extra check:".into())
+        );
+    }
+    assert_eq!(
+        validate_runner_tags("extra-check: {script: [test]}\n", &LIVE_TAGS),
+        Err("unsupported CI job key: extra-check: {script: [test]}".into())
     );
 }
 

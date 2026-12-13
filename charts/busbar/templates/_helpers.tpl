@@ -250,18 +250,32 @@ so a longer name renders but never creates a pod.
 {{- end -}}
 {{- end -}}
 
-{{/* Block a live upgrade while the outgoing controller still exists. */}}
+{{/* Secret written by the admin Certificate and mounted by the workload. */}}
+{{- define "busbar.adminCertificateSecretName" -}}
+{{- printf "%s-tls" (include "busbar.serviceName" (dict "root" . "suffix" "-admin")) -}}
+{{- end -}}
+
+{{/* Block a live handoff while the outgoing controller or its pods still exist. */}}
 {{- define "busbar.validateHandoff" -}}
 {{- if and .Release.IsUpgrade (not .Values.governance.workloadPaused) -}}
-{{- $kind := ternary "Deployment" "StatefulSet" .Values.governance.enabled -}}
-{{- $name := "" -}}
-{{- if .Values.governance.enabled -}}
-{{- $name = include "busbar.fullname" . -}}
-{{- else -}}
-{{- $name = include "busbar.statefulSetName" . -}}
-{{- end -}}
+{{- $deployment := include "busbar.fullname" . -}}
+{{- $statefulSet := include "busbar.statefulSetName" . -}}
+{{- $governance := .Values.governance.enabled -}}
+{{- $kind := ternary "Deployment" "StatefulSet" $governance -}}
+{{- $name := ternary $deployment $statefulSet $governance -}}
 {{- if lookup "apps/v1" $kind .Release.Namespace $name -}}
 {{- fail (printf "governance mode switch requires governance.workloadPaused=true in the outgoing mode and deletion of the outgoing %s %s and its pods before continuing" $kind $name) -}}
+{{- end -}}
+{{- $targetKind := ternary "StatefulSet" "Deployment" $governance -}}
+{{- $targetName := ternary $statefulSet $deployment $governance -}}
+{{- if not (lookup "apps/v1" $targetKind .Release.Namespace $targetName) -}}
+{{- range (lookup "v1" "Pod" .Release.Namespace "").items -}}
+{{- $labels := .metadata.labels | default dict -}}
+{{- /* Existing workload pods carry both selector labels. The Helm test pod carries only the instance label. */ -}}
+{{- if and (eq (get $labels "app.kubernetes.io/instance") $.Release.Name) (hasKey $labels "app.kubernetes.io/name") -}}
+{{- fail (printf "workload handoff requires deletion of outgoing pod %s before continuing" .metadata.name) -}}
+{{- end -}}
+{{- end -}}
 {{- end -}}
 {{- end -}}
 {{- end -}}

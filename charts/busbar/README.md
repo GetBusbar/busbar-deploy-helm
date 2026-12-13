@@ -127,16 +127,23 @@ returning to an older chart. The handoff requires downtime.
 3. Use `helm upgrade` with the target chart version, target values, and
    `governance.workloadPaused=false` if the target supports the flag.
 
-On a live resume or upgrade, the chart issues one namespaced `get` in the `apps` API
-group for the exact opposite controller. Entering governance checks the Deployment
-name from `busbar.fullname`. Entering stateless mode checks the StatefulSet name from
-`busbar.statefulSetName`. The Helm identity needs `get` on `deployments` or
-`statefulsets` respectively, with `resourceNames` scoped to that name if desired.
-The render check needs no namespace-wide list permissions. It rejects an existing
-opposite controller before making changes. The operator must confirm pod termination
-in step 2 and use the original names for that check, especially if naming values
-change or the target chart predates the guard. Helm rollback uses stored manifests,
-so use the staged upgrade for cross-mode reversions.
+On a live, unpaused upgrade, the chart first checks the exact name of the opposite
+controller and rejects the upgrade during rendering if that controller exists.
+It then checks the exact name of the target controller. The Helm identity needs
+namespaced `get` on `deployments` and `statefulsets` in the `apps` API group.
+These permissions can use `resourceNames` scoped to the names from
+`busbar.fullname` and `busbar.statefulSetName`, respectively.
+
+When the target controller already exists, those two reads are sufficient. When
+it is absent, as on resume after a pause, the Helm identity also needs namespaced
+`list` on `pods` in the core API group. Rendering rejects the resume while a
+workload pod with the release's selector labels still exists, including terminating
+pods and pods created by older chart versions. Fresh installs and paused upgrades
+skip the handoff lookups. The guard runs during rendering without lifecycle hooks.
+
+Confirm pod termination in step 2 using the outgoing names, especially if naming
+values change or the target chart predates the guard. Helm rollback applies stored
+manifests without rendering, so use staged upgrades for cross-mode reversions.
 
 If a historical pre-rollback hook left the release in `pending-rollback`, use
 `helm history` to identify an existing paused revision, then recover with
