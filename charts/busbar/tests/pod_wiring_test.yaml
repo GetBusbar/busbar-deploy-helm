@@ -25,15 +25,15 @@ tests:
           content:
             mountPath: /etc/busbar/providers.yaml
           any: true
-  - it: reserves suffix space in Service names
+  - it: reserves suffix space and hashes shortened Service names
     template: service-data.yaml
     set:
       fullnameOverride: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
     asserts:
       - matchRegex:
           path: metadata.name
-          pattern: '^a{58}-data$'
-  - it: hashes the shortened StatefulSet name and preserves the headless Service name
+          pattern: '^a{47}-[a-f0-9]{10}-data$'
+  - it: hashes the shortened StatefulSet and headless Service names
     template: statefulset.yaml
     set:
       fullnameOverride: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
@@ -42,9 +42,9 @@ tests:
       - matchRegex:
           path: metadata.name
           pattern: '^a{41}-[a-f0-9]{10}$'
-      - equal:
+      - matchRegex:
           path: spec.serviceName
-          value: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa-headless
+          pattern: '^a{43}-[a-f0-9]{10}-headless$'
   - it: preserves legacy external-catalog selection through providersCatalog
     template: deployment.yaml
     set:
