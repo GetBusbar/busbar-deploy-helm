@@ -236,7 +236,7 @@ fn real_install_proof_remains() {
         .find(|line| line.contains("helm install "))
         .and_then(|line| line.split_once("--wait --timeout "))
         .and_then(|(_, tail)| tail.split_whitespace().next())
-        .and_then(|duration| duration.strip_suffix('m'))
+        .and_then(|duration| duration.trim_end_matches(';').strip_suffix('m'))
         .expect("install timeout in minutes")
         .parse()
         .expect("numeric install timeout");
