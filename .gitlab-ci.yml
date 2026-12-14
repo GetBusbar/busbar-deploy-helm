@@ -52,12 +52,12 @@ chart-tests:
     - install_unittest
     - helm unittest charts/busbar
     - sh scripts/ci/chart_lint.sh
+    - sh scripts/ci/health_hook_test.sh
+    - bash scripts/ci/handoff_preflight_test.sh
     - sh tests/publish_chart_test.sh
-    # bump-chart and the CI-config checks (tools/ci-checks): std-only Rust, no dependencies to fetch.
     - rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal --component rustfmt
     - cargo fmt --manifest-path tools/ci-checks/Cargo.toml --check
     - cargo test --locked --manifest-path tools/ci-checks/Cargo.toml
-
 # Install the chart for real (scripts/ci/chart_install.sh): a kind cluster on the runner's Docker daemon, the chart
 # installed with each shipped fixture (default stateless, governance StatefulSet, and the mutable admin-API config
 # mode), `--wait` until the engine pod is Ready (its readinessProbe is GET /healthz) and then `helm test`, which

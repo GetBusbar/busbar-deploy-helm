@@ -275,29 +275,50 @@ cat > "$registry" <<'REGISTRY'
 #!/bin/sh
 [ "$1" = --disable ] || exit 2
 shift
-out=
+out= method=GET location=false
 while [ "$#" -gt 0 ]; do
   case "$1" in
     -o) out=$2; shift ;;
+    --head) method=HEAD ;;
+    --location) location=true ;;
     -w|-H|--connect-timeout|--max-time) shift ;;
     https://*) url=$1 ;;
   esac
   shift
 done
+amd_digest=sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+arm_digest=sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+config=sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc
+amd_layer=sha256:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd
+arm_layer=sha256:eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee
+manifest() {
+  layers=$1
+  case "${REGISTRY_LAYERS:-}" in
+    empty) layers='[]' ;;
+    malformed) layers='[{"digest":"sha256:invalid"}]' ;;
+    unbounded)
+      layers=$(jq -nc '[range(1; 257) | tostring | ("0000000000000000000000000000000000000000000000000000000000000000" + .)[-64:] | {digest: ("sha256:" + .)}]') || exit 7 ;;
+    *) layers='[{"digest":"'"$layers"'"}]' ;;
+  esac
+  printf '{"schemaVersion":2,"config":{"digest":"%s"},"layers":%s}\n' "$config" "$layers" > "$out"
+}
 case "$url" in
   https://auth.docker.io/*) printf '%s\n' '{"token":"test-token"}' ;;
   */manifests/*)
+    [ "$method" = GET ] && [ -n "$out" ] && [ "$out" != /dev/null ] || exit 7
     case "$url" in
-      */sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa)
+      */"$amd_digest")
         if [ "${REGISTRY_INDEX:-}" = missing-child ]; then
           printf '404'
           exit 0
-        fi ;;
-      */sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb) ;;
+        fi
+        manifest "$amd_layer" ;;
+      */"$arm_digest") manifest "$arm_layer" ;;
       */sha256:*) exit 7 ;;
-      */single)
-        printf '%s\n' '{"schemaVersion":2,"layers":[],"config":{"digest":"sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}}' > "$out" ;;
       *)
+        case "${REGISTRY_INDEX:-${url##*/}}" in
+          single) manifest "$amd_layer"; printf '200'; exit 0 ;;
+        esac
         amd='{"mediaType":"application/vnd.oci.image.manifest.v1+json","digest":"sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","platform":{"os":"linux","architecture":"amd64"}}'
         arm='{"mediaType":"application/vnd.oci.image.manifest.v1+json","digest":"sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","platform":{"os":"linux","architecture":"arm64"}}'
         case "${REGISTRY_INDEX:-${url##*/}}" in
@@ -308,7 +329,21 @@ case "$url" in
         printf '{"schemaVersion":2,"manifests":[%s]}\n' "$manifests" > "$out" ;;
     esac
     printf '200' ;;
-  */blobs/*) printf '%s\n' '{"os":"linux","architecture":"amd64"}' > "$out" ;;
+  */blobs/*)
+    [ "$location" = true ] || exit 7
+    digest=${url##*/}
+    case "$method:$digest" in
+      GET:"$config")
+        printf '%s\n' '{"os":"linux","architecture":"amd64"}' > "$out" ;;
+      HEAD:"$config"|HEAD:"$amd_layer"|HEAD:"$arm_layer")
+        [ "$out" = /dev/null ] || exit 7
+        if [ "$digest" = "${MISSING_BLOB:-}" ]; then
+          printf '404'
+          exit 0
+        fi ;;
+      *) exit 7 ;;
+    esac
+    printf '200' ;;
   *) exit 7 ;;
 esac
 REGISTRY
@@ -322,6 +357,24 @@ printf '%s\n' "$out" > "$tmp/verify.log"
 t "image verifier rejects HTTP 200 with a missing platform" test "$rc" -ne 0
 t "image verifier reports the platform mismatch" has "$tmp/verify.log" platform-mismatch
 t "image verifier reads the platform from single-manifest image config" verify_registry linux/amd64 single
+missing_amd_layer=sha256:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd
+missing_arm_layer=sha256:eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee
+for manifest_mode in both single; do
+  case "$manifest_mode" in
+    both) expected=linux/amd64,linux/arm64; missing=$missing_arm_layer ;;
+    single) expected=linux/amd64; missing=$missing_amd_layer ;;
+  esac
+  out=$(MISSING_BLOB="$missing" verify_registry "$expected" "$manifest_mode" 2>&1); rc=$?
+  printf '%s\n' "$out" > "$tmp/verify.log"
+  t "image verifier rejects missing layer in $manifest_mode" test "$rc" -ne 0
+  t "image verifier reports missing layer status in $manifest_mode" has "$tmp/verify.log" "HTTP 200/blob-missing/404"
+  for invalid in empty malformed unbounded; do
+    out=$(REGISTRY_LAYERS="$invalid" verify_registry "$expected" "$manifest_mode" 2>&1); rc=$?
+    printf '%s\n' "$out" > "$tmp/verify.log"
+    t "image verifier rejects $invalid layers in $manifest_mode" test "$rc" -ne 0
+    t "image verifier reports malformed manifest for $invalid layers in $manifest_mode" has "$tmp/verify.log" "HTTP 200/malformed-manifest"
+  done
+done
 
 if command -v helm >/dev/null 2>&1; then
   setup
@@ -341,6 +394,20 @@ if command -v helm >/dev/null 2>&1; then
   t "e2e real verifier rejects an index with an unavailable amd64 child" test "$rc" -ne 0
   t "e2e real verifier reports the child manifest HTTP status" has "$tmp/publish.log" "HTTP 200/child-missing/404"
   t "e2e missing child prevents chart repository requests" test ! -e "$tmp/store/.requests"
+
+  for manifest_mode in both single; do
+    case "$manifest_mode" in
+      both) expected=linux/amd64,linux/arm64; missing=$missing_arm_layer ;;
+      single) expected=linux/amd64; missing=$missing_amd_layer ;;
+    esac
+    out=$(publish VERIFY_IMAGE_BIN= REGISTRY="$registry" REGISTRY_INDEX="$manifest_mode" \
+      EXPECTED_PLATFORMS="$expected" MISSING_BLOB="$missing" PATH="$tmp/no-wait:$PATH"); rc=$?
+    printf '%s\n' "$out" > "$tmp/publish.log"
+    t "e2e refuses publish for missing layer in $manifest_mode" test "$rc" -ne 0
+    t "e2e reports missing layer status in $manifest_mode" has "$tmp/publish.log" "HTTP 200/blob-missing/404"
+    t "e2e reports image verification failure in $manifest_mode" has "$tmp/publish.log" "default image verification failed"
+    t "e2e missing layer in $manifest_mode prevents chart repository requests" test ! -e "$tmp/store/.requests"
+  done
 
   out=$(publish VERIFY_IMAGE_BIN= REGISTRY="$registry" REGISTRY_INDEX=both); rc=$?
   [ "$rc" -eq 0 ] || printf '%s\n' "$out" | sed 's/^/  publish: /'

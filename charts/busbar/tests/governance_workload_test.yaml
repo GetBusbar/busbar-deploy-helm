@@ -241,3 +241,25 @@ tests:
     asserts:
       - hasDocuments:
           count: 1
+  - it: recreates the governance StatefulSet with the same claim identity after migration quiesces
+    template: statefulset.yaml
+    release: *handoff-release
+    set:
+      governance.enabled: true
+    kubernetesProvider:
+      scheme: *handoff-scheme
+      objects:
+        - apiVersion: v1
+          kind: Pod
+          metadata:
+            name: handoff-busbar-test-connection
+            namespace: handoff-test
+            labels:
+              app.kubernetes.io/instance: handoff
+    asserts:
+      - equal:
+          path: metadata.name
+          value: handoff-busbar
+      - equal:
+          path: spec.volumeClaimTemplates[0].metadata.name
+          value: governance-data

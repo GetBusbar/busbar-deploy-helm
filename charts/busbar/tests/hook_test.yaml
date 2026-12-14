@@ -2,6 +2,14 @@ suite: health hook isolation
 templates: [tests/test-connection.yaml]
 values: [../ci/default-values.yaml]
 tests:
+  - it: runs as a Helm test and fails on an HTTP error
+    asserts:
+      - equal:
+          path: metadata.annotations["helm.sh/hook"]
+          value: "test"
+      - contains:
+          path: spec.containers[0].args
+          content: "--fail"
   - it: does not mount an unused Kubernetes API credential
     asserts:
       - equal:

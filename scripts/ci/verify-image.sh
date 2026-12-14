@@ -33,9 +33,35 @@ request() {
   "${CURL:-curl}" --disable --connect-timeout 10 --max-time 30 -sS "$@"
 }
 
+# The optional fourth argument is a config digest already fetched for platform detection.
+verify_manifest_blobs() {
+  local manifest="$1" url="$2" auth="$3" fetched_config="${4:-}"
+  local blobs blob_digest http_code
+  if ! blobs=$(jq -er --arg fetched "$fetched_config" '
+    def digest_ok: type == "string" and length == 71 and test("^sha256:[a-f0-9]{64}$");
+    select(.schemaVersion == 2 and (.config.digest | digest_ok))
+    | select(.layers | type == "array" and length > 0 and all(.[]; .digest | digest_ok))
+    | [.config.digest, .layers[].digest] | unique
+    | select(length <= 256)
+    | map(select(. != $fetched)) | join("\n")
+  ' "$manifest"); then
+    printf '%s' '200/malformed-manifest'
+    return 1
+  fi
+  [ -n "$blobs" ] || return 0
+  while IFS= read -r blob_digest; do
+    http_code="$(request --head --location -o /dev/null -w '%{http_code}' \
+      -H "@$auth" "$url/blobs/$blob_digest")" || http_code=000
+    if [ "$http_code" != 200 ]; then
+      printf '200/blob-missing/%s' "$http_code"
+      return 1
+    fi
+  done <<< "$blobs"
+}
+
 # Fetch with the same anonymous pull credentials available to chart users.
 manifest_status() (
-  local repo="$1" tag="$2" token work status digest children child_status
+  local repo="$1" tag="$2" token work status digest children child_status blob_status
   local url="https://registry-1.docker.io/v2/$repo"
   token="$(request --fail \
     "https://auth.docker.io/token?service=registry.docker.io&scope=repository:${repo}:pull" \
@@ -52,7 +78,7 @@ manifest_status() (
         | [.manifests[]
            | select(.mediaType == "application/vnd.oci.image.manifest.v1+json"
                     or .mediaType == "application/vnd.docker.distribution.manifest.v2+json")
-           | select(.digest | test("^sha256:[a-f0-9]{64}$"))
+           | select(.digest | strings | length == 71 and test("^sha256:[a-f0-9]{64}$"))
            | {digest, platform: "\(.platform.os)/\(.platform.architecture)"}] as $actual
         | [($expected | split(",") | unique[]) as $platform
            | first($actual[] | select(.platform == $platform) | .digest) // null]
@@ -60,10 +86,14 @@ manifest_status() (
         | unique[]
       ' "$work/manifest"); then
         while IFS= read -r digest; do
-          child_status="$(request --head -o /dev/null -w '%{http_code}' \
+          child_status="$(request -o "$work/child_manifest" -w '%{http_code}' \
             -H "@$work/auth" -H "Accept: ${ACCEPT}" "$url/manifests/$digest")" || return 1
           if [ "$child_status" != 200 ]; then
             status="200/child-missing/$child_status"
+            break
+          fi
+          if ! blob_status=$(verify_manifest_blobs "$work/child_manifest" "$url" "$work/auth"); then
+            status=$blob_status
             break
           fi
         done <<< "$children"
@@ -71,14 +101,24 @@ manifest_status() (
         status=200/platform-mismatch
       fi
     else
-      digest=$(jq -er 'select(.schemaVersion == 2 and (.layers | type == "array"))
-        | .config.digest | select(test("^sha256:[a-f0-9]{64}$"))' "$work/manifest") || return 1
+      digest=$(jq -er 'select(.schemaVersion == 2)
+        | .config.digest | strings | select(length == 71 and test("^sha256:[a-f0-9]{64}$"))' "$work/manifest") || {
+        printf '%s' '200/malformed-manifest'
+        return
+      }
       # A single manifest carries its platform in the referenced image config.
-      request --fail --location -H "@$work/auth" "$url/blobs/$digest" -o "$work/config" || return 1
-      jq -e --arg expected "$platforms" '
+      blob_status="$(request --location -o "$work/config" -w '%{http_code}' \
+        -H "@$work/auth" "$url/blobs/$digest")" || return 1
+      if [ "$blob_status" != 200 ]; then
+        status="200/blob-missing/$blob_status"
+      elif ! jq -e --arg expected "$platforms" '
         "\(.os)/\(.architecture)" as $actual
         | $expected | split(",") | all(. == $actual)
-      ' "$work/config" >/dev/null || status=200/platform-mismatch
+      ' "$work/config" >/dev/null; then
+        status=200/platform-mismatch
+      elif ! blob_status=$(verify_manifest_blobs "$work/manifest" "$url" "$work/auth" "$digest"); then
+        status=$blob_status
+      fi
     fi
   fi
   printf '%s' "$status"

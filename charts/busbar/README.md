@@ -115,6 +115,8 @@ When `governance.enabled=true`, busbar owns single-writer state, so the chart sw
 not supported.** Stateless (no governance) deployments use a Deployment and may scale out (HPA
 supported).
 
+### Governance handoff and recovery
+
 Use staged upgrades for every mode change, including when reverting a mode change or
 returning to an older chart. The handoff requires downtime.
 
@@ -122,8 +124,10 @@ returning to an older chart. The handoff requires downtime.
    `governance.workloadPaused=true`. Set that flag to remove the workload controllers.
    Keep the outgoing naming values for this step.
 2. Wait for the outgoing controller and all of its pods, including terminating pods,
-   to disappear. Check with
-   `kubectl -n <namespace> get deployments,statefulsets,pods -l app.kubernetes.io/instance=<release>`.
+   to disappear. From this repository, run
+   `scripts/handoff-preflight.sh <namespace> <release-name>` and proceed only when it
+   succeeds. The script requires `kubectl`, `jq`, and permission to list Deployments,
+   StatefulSets, and Pods in the release namespace.
 3. Use `helm upgrade` with the target chart version, target values, and
    `governance.workloadPaused=false` if the target supports the flag.
 
@@ -143,7 +147,22 @@ skip the handoff lookups. The guard runs during rendering without lifecycle hook
 
 Confirm pod termination in step 2 using the outgoing names, especially if naming
 values change or the target chart predates the guard. Helm rollback applies stored
-manifests without rendering, so use staged upgrades for cross-mode reversions.
+manifests without rendering. The preflight is required before any cross-mode
+reversion, including before invoking `helm rollback`, so it checks quiescence
+before Helm writes a rollback revision. Direct cross-mode rollback without a
+successful preflight is unsupported.
+
+For the one-time migration of a governance StatefulSet from before 0.4.0, keep
+the existing StatefulSet name and claim template name so the replacement can
+mount the same PVC. If needed, set `governance.statefulSetNameOverride` to the
+existing name, provided it meets the chart's StatefulSet name limits. Verify the
+PVC retention policy is `Retain` (the Kubernetes default) before removing the
+controller. Delete the StatefulSet with
+`kubectl -n <namespace> delete statefulset <release-fullname> --cascade=foreground`,
+or use the pause in step 1 if the outgoing chart supports it. Wait for its pod to
+terminate, confirm the PVC still exists, and run the required preflight in step 2.
+Then run `helm upgrade` with governance enabled and the workload unpaused. The new
+pod mounts the existing PVC after the old writer has exited.
 
 If a historical pre-rollback hook left the release in `pending-rollback`, use
 `helm history` to identify an existing paused revision, then recover with
