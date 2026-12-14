@@ -198,3 +198,21 @@ tests:
     asserts:
       - failedTemplate:
           errorPattern: requires a positive resources\.requests\.cpu
+  - it: accepts CPU autoscaling with a limits-only CPU quantity
+    template: hpa.yaml
+    set:
+      autoscaling.enabled: true
+      resources.requests.cpu: null
+      resources.limits.cpu: "1"
+    asserts:
+      - hasDocuments:
+          count: 1
+  - it: rejects CPU autoscaling with a zero exponent-form CPU request
+    template: hpa.yaml
+    set:
+      autoscaling.enabled: true
+      resources.requests.cpu: "0e0"
+      resources.limits.cpu: "1"
+    asserts:
+      - failedTemplate:
+          errorPattern: requires a positive resources\.requests\.cpu

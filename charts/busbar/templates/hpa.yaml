@@ -2,11 +2,16 @@
 {{- $resources := .Values.resources | default dict -}}
 {{- $requests := (get $resources "requests") | default dict -}}
 {{- $limits := (get $resources "limits") | default dict -}}
-{{- $cpuVal := get $requests "cpu" -}}
-{{- if kindIs "invalid" $cpuVal -}}{{- $cpuVal = get $limits "cpu" -}}{{- end -}}
+{{- $hasReq := and (hasKey $requests "cpu") (not (kindIs "invalid" (index $requests "cpu"))) -}}
+{{- $hasLim := and (hasKey $limits "cpu") (not (kindIs "invalid" (index $limits "cpu"))) -}}
 {{- $cpu := "" -}}
-{{- if not (kindIs "invalid" $cpuVal) -}}{{- $cpu = trim (toString $cpuVal) -}}{{- end -}}
-{{- if or (eq $cpu "") (regexMatch "^0*(\\.0*)?([mnkMGTPE]i?)?$" $cpu) -}}
+{{- if $hasReq -}}
+{{- $cpu = trim (toString (index $requests "cpu")) -}}
+{{- else if $hasLim -}}
+{{- $cpu = trim (toString (index $limits "cpu")) -}}
+{{- end -}}
+{{- /* Kubernetes resource.Quantity grammar: positive decimal/exponent quantity (at least one 1-9 digit in mantissa). */ -}}
+{{- if not (regexMatch "^\\+?(([0-9]*[1-9][0-9]*(\\.[0-9]*)?)|([0-9]*\\.[0-9]*[1-9][0-9]*))([eE][+-]?[0-9]+|[nmkMGTPE]|Ki|Mi|Gi|Ti|Pi|Ei)?$" $cpu) -}}
 {{- fail "autoscaling.enabled with CPU utilization requires a positive resources.requests.cpu (or resources.limits.cpu)" -}}
 {{- end -}}
 {{- $fullName := include "busbar.fullname" . -}}
