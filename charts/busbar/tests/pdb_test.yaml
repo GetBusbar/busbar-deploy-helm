@@ -81,6 +81,15 @@ tests:
       - equal:
           path: spec.minAvailable
           value: "0%"
+  - it: allows zero replicas with minAvailable 0%
+    set:
+      replicaCount: 0
+      podDisruptionBudget.enabled: true
+      podDisruptionBudget.minAvailable: "0%"
+    asserts:
+      - equal:
+          path: spec.minAvailable
+          value: "0%"
   - it: rejects percentages above 100%
     set:
       podDisruptionBudget.enabled: true

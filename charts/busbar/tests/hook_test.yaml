@@ -8,8 +8,14 @@ tests:
           path: metadata.annotations["helm.sh/hook"]
           value: "test"
       - equal:
+          path: metadata.annotations["helm.sh/hook-delete-policy"]
+          value: "hook-succeeded"
+      - equal:
           path: spec.activeDeadlineSeconds
           value: 90
+      - equal:
+          path: spec.containers[0].command
+          value: ["curl"]
       - contains:
           path: spec.containers[0].args
           content: "--fail"
