@@ -50,12 +50,18 @@ verify_manifest_blobs() {
   fi
   [ -n "$blobs" ] || return 0
   while IFS= read -r blob_digest; do
-    http_code="$(request --head --location -o /dev/null -w '%{http_code}' \
+    http_code="$(request --location --range 0-0 -o /dev/null -w '%{http_code}' \
       -H "@$auth" "$url/blobs/$blob_digest")" || http_code=000
-    if [ "$http_code" != 200 ]; then
-      printf '200/blob-missing/%s' "$http_code"
-      return 1
+    if [ "$http_code" = 416 ]; then
+      # An empty blob cannot satisfy a byte range.
+      http_code="$(request --location -o /dev/null -w '%{http_code}' \
+        -H "@$auth" "$url/blobs/$blob_digest")" || http_code=000
+      [ "$http_code" != 200 ] || continue
+    elif [ "$http_code" = 206 ] || [ "$http_code" = 200 ]; then
+      continue
     fi
+    printf '200/blob-missing/%s' "$http_code"
+    return 1
   done <<< "$blobs"
 }
 

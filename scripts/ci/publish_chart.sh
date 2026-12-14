@@ -158,15 +158,30 @@ case "$code" in
   404)
     # First publish: backfill the GitHub-hosted charts (digest-checked) and carry their entries over.
     rm -f "$out/old/index.yaml"
-    awk '/^[[:space:]]+digest:/ {d=$2} /^[[:space:]]+version:/ {v=$2; gsub(/"/, "", v); print d, "https://github.com/GetBusbar/busbar-deploy-helm/releases/download/busbar-" v "/busbar-" v ".tgz"}' "$root/docs/index.yaml" > "$out/backfill"
+    awk '
+      /^  - / { d="" }
+      /^    digest:/ { d=$2; gsub(/["\047]/, "", d) }
+      /^    version:/ {
+        v=$2; gsub(/["\047]/, "", v)
+        print (d == "" ? "missing" : d), "https://github.com/GetBusbar/busbar-deploy-helm/releases/download/busbar-" v "/busbar-" v ".tgz"
+      }
+    ' "$root/docs/index.yaml" > "$out/backfill"
     [ -s "$out/backfill" ] || fail "no charts to backfill in docs/index.yaml"
     while read -r digest url; do
       name=${url##*/}
-      historical_status=$(status "$base/$name") || exit 1
-      [ "$historical_status" != "200" ] || continue # already uploaded by an interrupted run
-      request --fail --location -o "$out/old/$name" "$url" || fail "backfill: cannot fetch $url"
-      [ "$(shasum -a 256 "$out/old/$name" | cut -d' ' -f1)" = "$digest" ] || fail "backfill: $name does not match its index digest"
-      put "$name" "$out/old/$name"
+      historical_status=$(status "$base/$name") \
+        || fail "backfill: cannot verify $name (expected digest $digest, actual digest unavailable)"
+      if [ "$historical_status" = 200 ]; then
+        stored_status=$(read_status --output "$out/old/$name" "$base/$name") && [ "$stored_status" = 200 ] \
+          || fail "backfill: cannot verify $name (expected digest $digest, actual digest unavailable)"
+      else
+        request --fail --location -o "$out/old/$name" "$url" || fail "backfill: cannot fetch $url"
+      fi
+      actual=$(shasum -a 256 "$out/old/$name") \
+        || fail "backfill: cannot verify $name (expected digest $digest, actual digest unavailable)"
+      actual=${actual%% *}
+      [ "$actual" = "$digest" ] || fail "backfill: $name digest mismatch (expected $digest, actual $actual)"
+      [ "$historical_status" = 200 ] || put "$name" "$out/old/$name"
     done < "$out/backfill"
     sed "s#https://getbusbar.com/helm/#$base/#g" "$root/docs/index.yaml" > "$out/old/index.yaml"
     ;;

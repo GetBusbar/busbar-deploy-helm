@@ -132,6 +132,9 @@ tests:
           metadata:
             name: handoff-busbar
             namespace: handoff-test
+            labels:
+              app.kubernetes.io/instance: handoff
+              app.kubernetes.io/name: busbar
     asserts:
       - failedTemplate:
           errorPattern: governance mode switch requires governance.workloadPaused=true
@@ -163,6 +166,9 @@ tests:
           metadata:
             name: handoff-busbar
             namespace: handoff-test
+            labels:
+              app.kubernetes.io/instance: handoff
+              app.kubernetes.io/name: busbar
         - apiVersion: v1
           kind: Pod
           metadata:
@@ -174,6 +180,49 @@ tests:
     asserts:
       - hasDocuments:
           count: 1
+  - it: blocks a switch to governance when the outgoing Deployment has a different name and no pods
+    template: statefulset.yaml
+    release: *handoff-release
+    set:
+      governance.enabled: true
+      fullnameOverride: new-name
+    kubernetesProvider:
+      scheme: *handoff-scheme
+      objects:
+        - apiVersion: apps/v1
+          kind: Deployment
+          metadata:
+            name: old-name
+            namespace: handoff-test
+            labels:
+              app.kubernetes.io/instance: handoff
+              app.kubernetes.io/name: busbar
+          spec:
+            replicas: 0
+    asserts:
+      - failedTemplate:
+          errorPattern: outgoing Deployment old-name
+  - it: ignores a same-named outgoing Deployment owned by another release
+    template: statefulset.yaml
+    release: *handoff-release
+    set:
+      governance.enabled: true
+      fullnameOverride: new-name
+    kubernetesProvider:
+      scheme: *handoff-scheme
+      objects:
+        - apiVersion: apps/v1
+          kind: Deployment
+          metadata:
+            name: new-name
+            namespace: handoff-test
+            labels:
+              app.kubernetes.io/instance: other-release
+              app.kubernetes.io/name: busbar
+    asserts:
+      - equal:
+          path: metadata.name
+          value: new-name
   - it: blocks a switch to stateless while the overridden StatefulSet exists
     template: deployment.yaml
     release: *handoff-release
@@ -194,15 +243,26 @@ tests:
           metadata:
             name: existing-governance
             namespace: handoff-test
+            labels:
+              app.kubernetes.io/instance: handoff
+              app.kubernetes.io/name: busbar
     asserts:
       - failedTemplate:
           errorPattern: outgoing StatefulSet existing-governance
-  - it: blocks resume into governance while the previous Deployment pod is terminating
+  - it: checks terminating pods when a same-named target belongs to another release
     template: statefulset.yaml
     release: *handoff-release
     kubernetesProvider:
       scheme: *handoff-scheme
       objects:
+        - apiVersion: apps/v1
+          kind: StatefulSet
+          metadata:
+            name: handoff-busbar
+            namespace: handoff-test
+            labels:
+              app.kubernetes.io/instance: other-release
+              app.kubernetes.io/name: busbar
         - apiVersion: v1
           kind: Pod
           metadata:

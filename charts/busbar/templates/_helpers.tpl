@@ -282,13 +282,18 @@ so a longer name renders but never creates a pod.
 {{- $statefulSet := include "busbar.statefulSetName" . -}}
 {{- $governance := .Values.governance.enabled -}}
 {{- $kind := ternary "Deployment" "StatefulSet" $governance -}}
-{{- $name := ternary $deployment $statefulSet $governance -}}
-{{- if lookup "apps/v1" $kind .Release.Namespace $name -}}
-{{- fail (printf "governance mode switch requires governance.workloadPaused=true in the outgoing mode and deletion of the outgoing %s %s and its pods before continuing" $kind $name) -}}
+{{- range (lookup "apps/v1" $kind .Release.Namespace "").items -}}
+{{- $labels := .metadata.labels | default dict -}}
+{{- if and (eq (get $labels "app.kubernetes.io/instance") $.Release.Name) (hasKey $labels "app.kubernetes.io/name") -}}
+{{- fail (printf "governance mode switch requires governance.workloadPaused=true in the outgoing mode and deletion of the outgoing %s %s and its pods before continuing" $kind .metadata.name) -}}
+{{- end -}}
 {{- end -}}
 {{- $targetKind := ternary "StatefulSet" "Deployment" $governance -}}
 {{- $targetName := ternary $statefulSet $deployment $governance -}}
-{{- if not (lookup "apps/v1" $targetKind .Release.Namespace $targetName) -}}
+{{- $target := lookup "apps/v1" $targetKind .Release.Namespace $targetName -}}
+{{- $targetMetadata := get $target "metadata" | default dict -}}
+{{- $targetLabels := get $targetMetadata "labels" | default dict -}}
+{{- if not (and (eq (get $targetLabels "app.kubernetes.io/instance") .Release.Name) (hasKey $targetLabels "app.kubernetes.io/name")) -}}
 {{- range (lookup "v1" "Pod" .Release.Namespace "").items -}}
 {{- $labels := .metadata.labels | default dict -}}
 {{- /* Existing workload pods carry both selector labels. The Helm test pod carries only the instance label. */ -}}

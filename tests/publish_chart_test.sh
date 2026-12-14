@@ -258,6 +258,31 @@ else
   t "e2e refuses a backfill digest mismatch" sh -c "[ $rc -ne 0 ] && printf '%s' '$out' | grep -Fq 'digest'"
   t "e2e uploads nothing after a mismatch" test ! -e "$tmp/store/index.yaml"
 
+  # A first-publish retry must verify archives already in the bucket.
+  setup
+  historical=busbar-0.2.10.tgz
+  printf 'tampered stored chart' > "$tmp/tampered-archive"
+  cp "$tmp/tampered-archive" "$tmp/store/$historical"
+  expected_digest=$(shasum -a 256 "$tmp/gh/$historical" | cut -d' ' -f1)
+  actual_digest=$(shasum -a 256 "$tmp/tampered-archive" | cut -d' ' -f1)
+  out=$(publish); rc=$?
+  printf '%s\n' "$out" > "$tmp/publish.log"
+  t "e2e refuses to index a mismatched stored historical archive" test "$rc" -ne 0
+  t "e2e reports the historical archive and both digests" has "$tmp/publish.log" \
+    "$historical digest mismatch (expected $expected_digest, actual $actual_digest)"
+  t "e2e downloads the stored historical archive" has "$tmp/store/.requests" "GET $historical"
+  t "e2e makes no upload requests on historical mismatch" lacks "$tmp/store/.requests" "PUT "
+  t "e2e preserves the mismatched historical archive" cmp -s "$tmp/tampered-archive" "$tmp/store/$historical"
+  t "e2e leaves the index absent on historical mismatch" test ! -e "$tmp/store/index.yaml"
+
+  setup
+  cp "$tmp/gh/$historical" "$tmp/store/$historical"
+  out=$(publish); rc=$?
+  t "e2e indexes an already stored historical archive with matching bytes" test "$rc" -eq 0
+  t "e2e verifies the matching historical archive" has "$tmp/store/.requests" "GET $historical"
+  t "e2e does not re-upload the matching historical archive" lacks "$tmp/store/.requests" "PUT $historical"
+  t "e2e keeps the historical digest in the index" has "$tmp/store/index.yaml" "digest: $expected_digest"
+
   # No id_token, no publish.
   setup
   out=$(cd "$tmp/work" && env -i PATH="$PATH" HOME="$tmp" $gitenv CI_COMMIT_TAG="chart-v$version" CI_COMMIT_REF_PROTECTED=true sh scripts/ci/publish_chart.sh 2>&1); rc=$?
@@ -275,11 +300,12 @@ cat > "$registry" <<'REGISTRY'
 #!/bin/sh
 [ "$1" = --disable ] || exit 2
 shift
-out= method=GET location=false
+out= method=GET location=false range=
 while [ "$#" -gt 0 ]; do
   case "$1" in
     -o) out=$2; shift ;;
     --head) method=HEAD ;;
+    --range) range=$2; shift ;;
     --location) location=true ;;
     -w|-H|--connect-timeout|--max-time) shift ;;
     https://*) url=$1 ;;
@@ -346,6 +372,21 @@ case "$url" in
         printf '{"os":"linux","architecture":"%s"}\n' "$architecture" > "$out" ;;
       HEAD:"$amd_config"|HEAD:"$arm_config"|HEAD:"$amd_layer"|HEAD:"$arm_layer")
         [ "$out" = /dev/null ] || exit 7 ;;
+      GET:"$amd_layer"|GET:"$arm_layer")
+        [ "$out" = /dev/null ] || exit 7
+        if [ "$digest" = "$arm_layer" ] && [ "${ARM_LAYER_GET_MISSING:-0}" = 1 ]; then
+          printf '404'
+        elif [ "${LAYER_RESPONSE:-}" = empty ]; then
+          case "$range" in
+            0-0) printf '416' ;;
+            '') printf '200' ;;
+            *) exit 7 ;;
+          esac
+        else
+          [ "$range" = 0-0 ] || exit 7
+          printf '%s' "${LAYER_RESPONSE:-206}"
+        fi
+        exit 0 ;;
       *) exit 7 ;;
     esac
     printf '200' ;;
@@ -357,6 +398,12 @@ verify_registry() {
   EXPECTED_PLATFORMS="$1" CURL="$registry" "$root/scripts/ci/verify-image.sh" getbusbar/busbar "$2" 1 0
 }
 t "image verifier accepts both expected platforms" verify_registry linux/amd64,linux/arm64 both
+LAYER_RESPONSE=200 t "image verifier accepts a server that ignores byte ranges" verify_registry linux/amd64,linux/arm64 both
+LAYER_RESPONSE=empty t "image verifier retries empty layers with a plain GET" verify_registry linux/amd64,linux/arm64 both
+out=$(ARM_LAYER_GET_MISSING=1 verify_registry linux/amd64,linux/arm64 both 2>&1); rc=$?
+printf '%s\n' "$out" > "$tmp/verify.log"
+t "image verifier rejects an arm64 layer when HEAD succeeds but GET fails" test "$rc" -ne 0
+t "image verifier reports the arm64 layer GET status" has "$tmp/verify.log" "HTTP 200/blob-missing/404"
 out=$(verify_registry linux/amd64,linux/arm64 missing-platform 2>&1); rc=$?
 printf '%s\n' "$out" > "$tmp/verify.log"
 t "image verifier rejects HTTP 200 with a missing platform" test "$rc" -ne 0
@@ -410,6 +457,14 @@ if command -v helm >/dev/null 2>&1; then
   t "e2e reports the child config platform mismatch" has "$tmp/publish.log" "HTTP 200/platform-mismatch"
   t "e2e reports image verification failure for the mismatched config" has "$tmp/publish.log" "default image verification failed"
   t "e2e mismatched config prevents chart repository requests" test ! -e "$tmp/store/.requests"
+
+  out=$(publish VERIFY_IMAGE_BIN= REGISTRY="$registry" REGISTRY_INDEX=both \
+    ARM_LAYER_GET_MISSING=1 PATH="$tmp/no-wait:$PATH"); rc=$?
+  printf '%s\n' "$out" > "$tmp/publish.log"
+  t "e2e refuses publish when the arm64 layer serves HEAD but fails GET" test "$rc" -ne 0
+  t "e2e reports the arm64 layer GET status" has "$tmp/publish.log" "HTTP 200/blob-missing/404"
+  t "e2e reports the default image verification failure" has "$tmp/publish.log" "default image verification failed"
+  t "e2e arm64 layer GET failure prevents chart repository requests" test ! -e "$tmp/store/.requests"
 
   for manifest_mode in both single; do
     case "$manifest_mode" in
