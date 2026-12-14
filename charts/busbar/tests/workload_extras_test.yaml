@@ -38,6 +38,15 @@ tests:
           path: metadata.name
           value: custom-workload
         template: deployment.yaml
+  - it: rejects an inverted autoscaling replica range
+    template: hpa.yaml
+    set:
+      autoscaling.enabled: true
+      autoscaling.minReplicas: 5
+      autoscaling.maxReplicas: 1
+    asserts:
+      - failedTemplate:
+          errorMessage: autoscaling.minReplicas (5) must not exceed autoscaling.maxReplicas (1)
   - it: routes the Ingress only to the data Service
     release:
       name: test-release

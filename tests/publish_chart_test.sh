@@ -472,9 +472,10 @@ dd if=/dev/zero of="$tmp/empty.tar" bs=1024 count=1 2>/dev/null || exit 1
 empty_layer=$(store_blob "$tmp/empty.tar") || exit 1
 zero_layer=$(fixture_blob '')
 fixture_config() {
-  fixture_blob "{\"os\":\"linux\",\"architecture\":\"$1\",\"rootfs\":{\"type\":\"${3:-layers}\",\"diff_ids\":[$2]}}"
+  fixture_blob "{\"os\":\"linux\",\"architecture\":\"$1\"${4:+,\"variant\":\"$4\"},\"rootfs\":{\"type\":\"${3:-layers}\",\"diff_ids\":[$2]}}"
 }
 amd_config=$(fixture_config amd64 "\"$amd_diff_id\"")
+amd_v3_config=$(fixture_config amd64 "\"$amd_diff_id\"" layers v3)
 arm_config=$(fixture_config arm64 "\"$arm_diff_id\"")
 shared_arm_config=$(fixture_config arm64 "\"$amd_diff_id\"")
 empty_amd_config=$(fixture_config amd64 "\"$empty_layer\"")
@@ -492,6 +493,7 @@ wrong_diffid_config=$(fixture_config amd64 "\"$amd_layer\"")
   printf 'amd_config=%s\narm_config=%s\namd_layer=%s\narm_layer=%s\nempty_layer=%s\n' \
     "$amd_config" "$arm_config" "$amd_layer" "$arm_layer" "$empty_layer"
   printf 'duplicate_config=%s\ninvalid_config=%s\n' "$duplicate_config" "$invalid_config"
+  printf 'amd_v3_config=%s\n' "$amd_v3_config"
   printf 'ordered_config=%s\nswapped_config=%s\n' "$ordered_config" "$swapped_config"
   printf 'unsupported_rootfs_config=%s\nwrong_diffid_config=%s\n' "$unsupported_rootfs_config" "$wrong_diffid_config"
   printf 'truncated_layer=%s\namd_diff_id=%s\nzstd_layer=%s\n' "$truncated_layer" "$amd_diff_id" "$zstd_layer"
@@ -577,8 +579,8 @@ manifest_digest() {
 child_descriptor() {
   child_size=$(printf '%s\n' "$1" | wc -c)
   child_size=$((child_size + ${CHILD_SIZE_DELTA:-0}))
-  printf '{"mediaType":"%s","digest":"%s","size":%s,"platform":{"os":"linux","architecture":"%s"}}' \
-    "$4" "$2" "$child_size" "$3"
+  printf '{"mediaType":"%s","digest":"%s","size":%s,"platform":{"os":"linux","architecture":"%s"%s}}' \
+    "$4" "$2" "$child_size" "$3" "${5:+,\"variant\":\"$5\"}"
 }
 case "$url" in
   https://auth.docker.io/*) printf '%s\n' '{"token":"test-token"}' ;;
@@ -588,6 +590,7 @@ case "$url" in
     amd_manifest_layer=$amd_layer
     amd_manifest_type=application/vnd.oci.image.manifest.v1+json
     arm_manifest_type=$amd_manifest_type
+    amd_variant=
 
     case "${REGISTRY_LAYERS:-}" in
       duplicate) amd_manifest_config=$duplicate_config ;;
@@ -605,6 +608,8 @@ case "$url" in
       zstd) amd_manifest_layer=$zstd_layer ;;
     esac
     case "${REGISTRY_INDEX:-}" in
+      amd-v3) amd_variant=v3; amd_manifest_config=$amd_v3_config ;;
+      wrong-amd-variant) amd_variant=v1; amd_manifest_config=$amd_v3_config ;;
       invalid-rootfs) amd_manifest_config=$invalid_config ;;
       unsupported-rootfs) amd_manifest_config=$unsupported_rootfs_config ;;
       wrong-diffid) amd_manifest_config=$wrong_diffid_config ;;
@@ -646,10 +651,10 @@ case "$url" in
         case "${REGISTRY_INDEX:-${url##*/}}" in
           single) printf '%s\n' "$amd_manifest" > "$out"; printf '200'; exit 0 ;;
         esac
-        amd=$(child_descriptor "$amd_manifest" "$amd_digest" amd64 "$amd_manifest_type")
+        amd=$(child_descriptor "$amd_manifest" "$amd_digest" amd64 "$amd_manifest_type" "$amd_variant")
         arm=$(child_descriptor "$arm_manifest" "$arm_digest" arm64 "$arm_manifest_type")
         case "${REGISTRY_INDEX:-${url##*/}}" in
-          both|missing-child|wrong-arm-config|wrong-child-digest|invalid-rootfs|unsupported-rootfs|wrong-diffid|shared-layer|shared-docker-layer|conflicting-shared-layer|shared-wrong-diffid) manifests="$amd,$arm" ;;
+          both|amd-v3|wrong-amd-variant|missing-child|wrong-arm-config|wrong-child-digest|invalid-rootfs|unsupported-rootfs|wrong-diffid|shared-layer|shared-docker-layer|conflicting-shared-layer|shared-wrong-diffid) manifests="$amd,$arm" ;;
           arm64) manifests=$arm ;;
           *) manifests=$amd ;;
         esac
@@ -746,6 +751,13 @@ expect_registry_failure() {
   printf '%s\n' "$out" > "$tmp/verify.log"
   has "$tmp/verify.log" "HTTP $expected_status"
 }
+t "image verifier rejects an amd64/v3-only descriptor for baseline amd64" \
+  expect_registry_failure 200/platform-mismatch REGISTRY_INDEX=amd-v3
+t "image verifier accepts amd64/v3 when explicitly requested" \
+  env REGISTRY_INDEX=amd-v3 EXPECTED_PLATFORMS=linux/amd64/v3,linux/arm64 CURL="$registry" \
+  "$root/scripts/ci/verify-image.sh" getbusbar/busbar fixture 1 0
+t "image verifier rejects a baseline amd64 descriptor with an amd64/v3 config" \
+  expect_registry_failure 200/platform-mismatch REGISTRY_INDEX=wrong-amd-variant
 t "image verifier rejects modified child manifest bytes of the same size" \
   expect_registry_failure 200/manifest-digest-or-size-mismatch REGISTRY_INDEX=wrong-child-digest BLOB_REQUESTS="$tmp/blob-requests"
 t "image verifier rejects an incorrect child size with matching digest" \

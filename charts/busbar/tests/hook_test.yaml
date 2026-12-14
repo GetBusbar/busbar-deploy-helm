@@ -9,7 +9,7 @@ tests:
           value: "test"
       - equal:
           path: metadata.annotations["helm.sh/hook-delete-policy"]
-          value: "hook-succeeded"
+          value: "hook-succeeded,hook-failed"
       - equal:
           path: spec.activeDeadlineSeconds
           value: 90

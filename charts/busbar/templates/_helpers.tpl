@@ -241,15 +241,16 @@ so a longer name renders but never creates a pod.
 {{- if $settings.nameOverride -}}
 {{- $settings.nameOverride -}}
 {{- else -}}
-{{- $limit := int (sub 63 (len .suffix)) -}}
-{{- $name := include "busbar.fullname" .root -}}
-{{- if or (gt (len $name) $limit) (not (regexMatch "^[a-z]([a-z0-9-]*[a-z0-9])?$" $name)) -}}
-{{- $identity := include "busbar.fullnameUntruncated" .root -}}
-{{- $name = regexReplaceAll "[^a-z0-9-]+" (lower $identity) "-" | trimAll "-" -}}
+{{- $untruncated := include "busbar.fullnameUntruncated" .root -}}
+{{- $candidate := printf "%s%s" $untruncated .suffix -}}
+{{- if and (le (len $candidate) 63) (regexMatch "^[a-z]([-a-z0-9]*[a-z0-9])?$" $candidate) -}}
+{{- $candidate -}}
+{{- else -}}
+{{- $limit := int (sub 52 (len .suffix)) -}}
+{{- $name := regexReplaceAll "[^a-z0-9-]+" (lower $untruncated) "-" | trimAll "-" -}}
 {{- if not (regexMatch "^[a-z]" $name) -}}{{- $name = printf "busbar-%s" $name -}}{{- end -}}
-{{- $name = printf "%s-%s" ($name | trunc (int (sub $limit 11)) | trimSuffix "-") ($identity | sha256sum | trunc 10) -}}
+{{- printf "%s-%s%s" ($name | trunc $limit | trimAll "-") ($untruncated | sha256sum | trunc 10) .suffix -}}
 {{- end -}}
-{{- printf "%s%s" $name .suffix -}}
 {{- end -}}
 {{- end -}}
 

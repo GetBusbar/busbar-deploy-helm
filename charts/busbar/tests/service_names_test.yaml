@@ -1,8 +1,9 @@
 suite: Service names must be unique
-templates: [configmap.yaml]
+templates: [configmap.yaml, service-data.yaml]
 values: [../ci/governance-values.yaml]
 tests:
   - it: rejects a data Service override that matches the generated headless name
+    template: configmap.yaml
     set:
       fullnameOverride: handoff
       service.data.nameOverride: handoff-headless
@@ -10,6 +11,7 @@ tests:
       - failedTemplate:
           errorMessage: 'service.data.nameOverride and service.headless.nameOverride resolve to the same Service name "handoff-headless"'
   - it: rejects an admin Service override that matches the data name with an external ConfigMap
+    template: configmap.yaml
     set:
       existingConfigMap: external-config
       fullnameOverride: handoff
@@ -21,3 +23,19 @@ tests:
     asserts:
       - failedTemplate:
           errorMessage: 'service.data.nameOverride and service.admin.nameOverride resolve to the same Service name "handoff-data"'
+  - it: hashes the final a in a fullname that truncates to alpha
+    template: service-data.yaml
+    set:
+      fullnameOverride: alpha----------------------------------------------------------a
+    asserts:
+      - equal:
+          path: metadata.name
+          value: alpha-e2283323d9-data
+  - it: hashes the final b in a fullname that truncates to alpha
+    template: service-data.yaml
+    set:
+      fullnameOverride: alpha----------------------------------------------------------b
+    asserts:
+      - equal:
+          path: metadata.name
+          value: alpha-16265c6f59-data

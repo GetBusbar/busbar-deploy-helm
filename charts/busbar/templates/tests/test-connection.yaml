@@ -12,7 +12,7 @@ metadata:
     "helm.sh/hook": test
     # Omit before-hook-creation so a concurrent `helm test` fails with AlreadyExists
     # instead of deleting an in-flight probe Pod (which Helm treats as watch completion).
-    "helm.sh/hook-delete-policy": hook-succeeded
+    "helm.sh/hook-delete-policy": hook-succeeded,hook-failed
 spec:
   activeDeadlineSeconds: 90
   automountServiceAccountToken: false
