@@ -253,8 +253,24 @@ fn bump(target: &Path, candidate: &str) {
         .truncate(false)
         .open(lock_name)
         .unwrap_or_else(|e| fail(&format!("could not open lock for {path}: {e}")));
-    lock.lock()
-        .unwrap_or_else(|e| fail(&format!("could not lock {path}: {e}")));
+    let acquired = if let Some(marker) = std::env::var_os("BUMP_CHART_LOCK_WAIT_MARKER") {
+        match lock.try_lock() {
+            Ok(()) => true,
+            Err(std::fs::TryLockError::WouldBlock) => {
+                // Signal the integration test only after observing a held lock.
+                std::fs::File::create_new(marker)
+                    .unwrap_or_else(|e| fail(&format!("could not signal lock wait: {e}")));
+                false
+            }
+            Err(e) => fail(&format!("could not lock {path}: {e}")),
+        }
+    } else {
+        false
+    };
+    if !acquired {
+        lock.lock()
+            .unwrap_or_else(|e| fail(&format!("could not lock {path}: {e}")));
+    }
     let text = match std::fs::read_to_string(&target) {
         Ok(t) => t,
         Err(e) => fail(&format!("could not read {path}: {e}")),

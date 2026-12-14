@@ -266,21 +266,34 @@ fn unix_paths_may_have_non_unicode_bytes_but_versions_may_not() {
 #[test]
 fn bump_waits_for_the_target_lock_before_reading() {
     use std::fs::File;
-    use std::time::Duration;
+    use std::time::{Duration, Instant};
 
     let dir = std::env::temp_dir().join(format!("bump-lock-test-{}", std::process::id()));
-    fs::create_dir_all(&dir).unwrap();
+    fs::create_dir(&dir).unwrap();
     let path = dir.join("Chart.yaml");
     fs::write(&path, "version: 0.3.0\nappVersion: \"1.6.0\"\n").unwrap();
     let lock = File::create(dir.join("Chart.yaml.bump-lock")).unwrap();
     lock.lock().unwrap();
+    let marker = dir.join("lock-waiting");
     let mut waiting = Command::new(env!("CARGO_BIN_EXE_bump-chart"))
         .arg(&path)
         .arg("1.6.1")
+        .env("BUMP_CHART_LOCK_WAIT_MARKER", &marker)
         .spawn()
         .unwrap();
-    std::thread::sleep(Duration::from_millis(100));
-    let completed_without_lock = waiting.try_wait().unwrap();
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while !marker.is_file() {
+        let exited = waiting.try_wait().unwrap().is_some();
+        if exited || Instant::now() >= deadline {
+            if !exited {
+                waiting.kill().unwrap();
+                waiting.wait().unwrap();
+            }
+            fs::remove_dir_all(&dir).unwrap();
+            panic!("bump-chart did not observe lock contention");
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
     // Simulate a newer invocation completing while it still holds the lock.
     let newer = "version: 0.3.1\nappVersion: \"1.6.2\"\n";
     fs::write(&path, newer).unwrap();
@@ -288,7 +301,6 @@ fn bump_waits_for_the_target_lock_before_reading() {
     let status = waiting.wait().unwrap();
     let after = fs::read_to_string(&path).unwrap();
     fs::remove_dir_all(dir).unwrap();
-    assert!(completed_without_lock.is_none());
     assert!(status.success());
     assert_eq!(after, newer);
 }
