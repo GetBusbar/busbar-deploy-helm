@@ -208,6 +208,8 @@ governance:
   enabled: false
   # -- Stop the workload and remove its controller during a staged governance switch.
   workloadPaused: false
+  # -- Active Lease holder supplied by handoff-upgrade.sh.
+  handoffHolder: ""
   # -- Existing StatefulSet name to preserve its PVC identity when upgrading a long name.
   statefulSetNameOverride: ""
   # -- Name of the environment variable (injected from the Secret) that holds the

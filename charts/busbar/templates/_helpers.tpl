@@ -275,14 +275,15 @@ so a longer name renders but never creates a pod.
 {{- printf "%s-tls" (include "busbar.serviceName" (dict "root" . "suffix" "-admin")) -}}
 {{- end -}}
 
-{{/* Block upgrades during rollback and check quiescence before creating a workload. */}}
+{{/* Require the active upgrade holder and check quiescence before creating a workload. */}}
 {{- define "busbar.validateHandoff" -}}
 {{- if .Release.IsUpgrade -}}
 {{- $leaseName := printf "handoff-%s" .Release.Name -}}
+{{- $holder := .Values.governance.handoffHolder | default "" -}}
 {{- with lookup "coordination.k8s.io/v1" "Lease" .Release.Namespace $leaseName -}}
 {{- $annotations := .metadata.annotations | default dict -}}
-{{- if ne (get $annotations "busbar.dev/handoff-operation") "upgrade" -}}
-{{- fail (printf "upgrade blocked by handoff Lease %s: its operation must be upgrade" $leaseName) -}}
+{{- if or (ne (get $annotations "busbar.dev/handoff-operation") "upgrade") (eq $holder "") (ne (get (.spec | default dict) "holderIdentity") $holder) -}}
+{{- fail (printf "upgrade blocked by handoff Lease %s: another handoff invocation holds the release lock; wait for it to finish before retrying" $leaseName) -}}
 {{- end -}}
 {{- end -}}
 {{- if not .Values.governance.workloadPaused -}}

@@ -42,8 +42,23 @@ case "$1" in
       exit 1
     fi
     printf '%s\n' "$manifest" > lease/manifest
+    if [[ ${CREATE_RESPONSE_LOST:-0} == 1 ]]; then
+      echo 'Lease create response lost' >&2
+      exit 1
+    fi
     ;;
   get)
+    if [[ $2 == leases.coordination.k8s.io ]]; then
+      [[ $# == 5 && $3 == handoff-team.prod && $4 == -o && $5 == json && -s lease/manifest ]] || exit 2
+      printf 'get lease\n' >> events
+      ruby -ryaml -rjson -e '
+        lease = YAML.safe_load(STDIN.read)
+        lease["metadata"] ||= {}
+        lease["metadata"].merge!("uid" => "lease-uid", "resourceVersion" => "17")
+        puts JSON.generate(lease)
+      ' < lease/manifest
+      exit
+    fi
     [[ $# == 6 && $2 == deployments,statefulsets,pods && $3 == --selector &&
        $4 == app.kubernetes.io/instance=team.prod && $5 == --output && $6 == json &&
        -s lease/manifest ]] || exit 2
@@ -51,8 +66,15 @@ case "$1" in
     cat resources
     ;;
   delete)
-    [[ $# == 3 && $2 == leases.coordination.k8s.io && $3 == handoff-team.prod ]] || exit 2
+    [[ $# == 5 && $2 == --raw && $3 == "/apis/coordination.k8s.io/v1/namespaces/${EXPECTED_NAMESPACE:-handoff-test}/leases/handoff-team.prod" &&
+       $4 == -f && $5 == - ]] || exit 2
+    jq -e '. == {apiVersion: "v1", kind: "DeleteOptions", preconditions: {uid: "lease-uid", resourceVersion: "17"}}' >/dev/null
     printf 'delete\n' >> events
+    if [[ ${REPLACE_ON_DELETE:-0} == 1 ]]; then
+      printf 'spec:\n  holderIdentity: "replacement-holder"\n' > lease/manifest
+      echo 'Conflict: Lease no longer matches delete preconditions' >&2
+      exit 1
+    fi
     [[ ${DELETE_ERROR:-0} == 0 ]] || exit 1
     rm lease/manifest
     rmdir lease
@@ -67,6 +89,10 @@ cd "$HANDOFF_TEST_DIR"
 [[ -s lease/manifest ]] || exit 2
 printf 'helm %s\n' "$1" >> events
 printf '%s\n' "$@" > helm-args
+sed -n 's/^  holderIdentity: "\(.*\)"$/\1/p' lease/manifest > helm-holder
+if [[ ${REPLACE_HOLDER:-0} == 1 ]]; then
+  printf 'spec:\n  holderIdentity: "replacement-holder"\n' > lease/manifest
+fi
 if [[ ${BLOCK_HELM:-0} == 1 ]]; then
   touch helm-started
   for (( i=0; i<250; i++ )); do
@@ -97,25 +123,35 @@ expect_events() {
 }
 
 namespace=true EXPECTED_NAMESPACE=true run_handoff rollback 7
-expect_events 'create rollback' preflight 'helm rollback' delete
+expect_events 'create rollback' preflight 'helm rollback' 'get lease' delete
 
 for operation in rollback upgrade; do
   destination=$chart
+  extra_args=(--wait --timeout 2m)
   [[ $operation != rollback ]] || destination=7
+  if [[ $operation == upgrade ]]; then
+    extra_args+=(--set-string governance.handoffHolder=caller --set-literal governance.handoffHolder=caller)
+  fi
   for with_config in 0 1; do
     rm -f "$work/events"
     target=(--kube-context target-cluster)
     if [[ $with_config == 1 ]]; then
       target+=(--kubeconfig "$TARGET_KUBECONFIG")
       KUBECTL_REQUEST_TIMEOUT=45s EXPECTED_REQUEST_TIMEOUT=45s REQUIRE_KUBECONFIG=1 \
-        run_handoff "$operation" "$destination" --wait --timeout 2m
+        run_handoff "$operation" "$destination" "${extra_args[@]}"
     else
-      run_handoff "$operation" "$destination" --wait --timeout 2m
+      run_handoff "$operation" "$destination" "${extra_args[@]}"
     fi
-    expect_events "create $operation" preflight "helm $operation" delete
+    expect_events "create $operation" preflight "helm $operation" 'get lease' delete
     [[ ! -e $work/lease ]]
     printf '%s\n' "$operation" "$release" "$destination" --namespace "$namespace" \
-      "${target[@]}" --wait --timeout 2m > "$work/expected"
+      "${target[@]}" "${extra_args[@]}" > "$work/expected"
+    if [[ $operation == upgrade ]]; then
+      read -r holder_id < "$work/helm-holder"
+      [[ $holder_id == upgrade-* ]]
+      printf '%s\n' --set-literal "governance.handoffHolder=$holder_id" \
+        --set-string "governance.handoffHolder=$holder_id" >> "$work/expected"
+    fi
     diff -u "$work/expected" "$work/helm-args"
   done
 
@@ -125,14 +161,14 @@ for operation in rollback upgrade; do
   status=0
   output=$(run_handoff "$operation" "$destination" 2>&1) || status=$?
   [[ $status == 1 && $output == *Pod/terminating* && ! -e $work/helm-args && ! -e $work/lease ]]
-  expect_events "create $operation" preflight delete
+  expect_events "create $operation" preflight 'get lease' delete
   printf '%s\n' '{"items":[]}' > "$work/resources"
 
   rm -f "$work/events"
   status=0
   HELM_STATUS=19 run_handoff "$operation" "$destination" || status=$?
   [[ $status == 19 && ! -e $work/lease ]]
-  expect_events "create $operation" preflight "helm $operation" delete
+  expect_events "create $operation" preflight "helm $operation" 'get lease' delete
 
   rm -f "$work/events"
   status=0
@@ -140,7 +176,27 @@ for operation in rollback upgrade; do
   holder_id=$(sed -n 's/^  holderIdentity: "\(.*\)"$/\1/p' "$work/lease/manifest")
   [[ $status == 19 && -n $holder_id &&
      $output == *"warning: could not delete Lease 'handoff-team.prod'"*"holder '$holder_id'"* ]]
-  expect_events "create $operation" preflight "helm $operation" delete
+  expect_events "create $operation" preflight "helm $operation" 'get lease' delete
+  rm -r "$work/lease"
+
+  rm -f "$work/events"
+  status=0
+  output=$(CREATE_RESPONSE_LOST=1 run_handoff "$operation" "$destination" 2>&1) || status=$?
+  [[ $status == 1 && $output == *'Lease create response lost'* && ! -e $work/lease ]]
+  expect_events "create $operation" 'get lease' 'get lease' delete
+
+  rm -f "$work/events"
+  output=$(REPLACE_HOLDER=1 run_handoff "$operation" "$destination" 2>&1)
+  [[ $output == *'warning: leaving Lease'* ]]
+  grep -Fq 'holderIdentity: "replacement-holder"' "$work/lease/manifest"
+  expect_events "create $operation" preflight "helm $operation" 'get lease'
+  rm -r "$work/lease"
+
+  rm -f "$work/events"
+  output=$(REPLACE_ON_DELETE=1 run_handoff "$operation" "$destination" 2>&1)
+  [[ $output == *'Conflict:'*'warning: could not delete Lease'* ]]
+  grep -Fq 'holderIdentity: "replacement-holder"' "$work/lease/manifest"
+  expect_events "create $operation" preflight "helm $operation" 'get lease' delete
   rm -r "$work/lease"
 done
 
@@ -160,14 +216,14 @@ output=$(run_handoff upgrade "$chart" 2>&1) || status=$?
 holder_id=$(sed -n 's/^  holderIdentity: "\(.*\)"$/\1/p' "$work/rejected-lease")
 [[ $status == 1 && -n $holder_id && $output == *AlreadyExists* &&
    $output == *'could not acquire Lease'*"holder '$holder_id'"* ]]
-expect_events 'create rollback' preflight 'helm rollback' 'create upgrade'
+expect_events 'create rollback' preflight 'helm rollback' 'create upgrade' 'get lease'
 cmp "$work/first-lease" "$work/lease/manifest"
 kill -TERM "$first"
 touch "$work/helm-continue"
 status=0
 wait "$first" || status=$?
 [[ $status == 143 && ! -e $work/lease ]]
-expect_events 'create rollback' preflight 'helm rollback' 'create upgrade' delete
+expect_events 'create rollback' preflight 'helm rollback' 'create upgrade' 'get lease' 'get lease' delete
 
 rm -f "$work/events"
 expect_invalid() {

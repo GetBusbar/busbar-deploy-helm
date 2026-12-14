@@ -10,6 +10,13 @@ tests:
       - contains:
           path: spec.containers[0].args
           content: "--fail"
+  - it: declares CPU and memory requests and limits for quota admission
+    asserts:
+      - equal:
+          path: spec.containers[0].resources
+          value:
+            requests: { cpu: 10m, memory: 16Mi }
+            limits: { cpu: 100m, memory: 64Mi }
   - it: does not mount an unused Kubernetes API credential
     asserts:
       - equal:

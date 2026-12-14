@@ -58,11 +58,26 @@ lease="handoff-$release"
 holder_id="$operation-$$-$RANDOM-$RANDOM"
 acquired=0
 interrupted=0
+get_lease() {
+  "$kubectl_bin" "${kube_args[@]}" get leases.coordination.k8s.io "$lease" -o json
+}
+
 release_lease() {
-  local status=$?
+  local status=$? delete_options
   trap '' HUP INT TERM
-  if [[ $acquired == 1 ]] && ! "$kubectl_bin" "${kube_args[@]}" delete leases.coordination.k8s.io "$lease" >/dev/null; then
-    echo "handoff $operation: warning: could not delete Lease '$lease' in namespace '$namespace' (context '${target[1]}', holder '$holder_id')" >&2
+  if [[ $acquired == 1 ]]; then
+    # Bind the delete to the exact Lease revision whose holder we checked.
+    if ! delete_options=$(get_lease | jq -ce --arg holder "$holder_id" '
+      select(.spec.holderIdentity == $holder)
+      | .metadata
+      | select((.uid // "") != "" and (.resourceVersion // "") != "")
+      | {apiVersion: "v1", kind: "DeleteOptions", preconditions: {uid, resourceVersion}}
+    '); then
+      echo "handoff $operation: warning: leaving Lease '$lease' in namespace '$namespace' because ownership could not be confirmed (context '${target[1]}', holder '$holder_id')" >&2
+    elif ! "$kubectl_bin" "${kube_args[@]}" delete --raw \
+      "/apis/coordination.k8s.io/v1/namespaces/$namespace/leases/$lease" -f - >/dev/null <<< "$delete_options"; then
+      echo "handoff $operation: warning: could not delete Lease '$lease' in namespace '$namespace' (context '${target[1]}', holder '$holder_id')" >&2
+    fi
   fi
   exit "$status"
 }
@@ -85,6 +100,10 @@ LEASE
 then
   acquired=1
 else
+  # The server may have created the Lease before the client lost the response.
+  if get_lease | jq -e --arg holder "$holder_id" '.spec.holderIdentity == $holder' >/dev/null; then
+    acquired=1
+  fi
   echo "handoff $operation: could not acquire Lease '$lease' in namespace '$namespace' (context '${target[1]}', holder '$holder_id')" >&2
   exit 1
 fi
@@ -96,4 +115,9 @@ if [[ $interrupted != 0 ]]; then
 fi
 
 "$script_dir/handoff-preflight.sh" "${target[@]}" "$namespace" "$release"
+if [[ $operation == upgrade ]]; then
+  # Helm merges literal values after the other --set variants, regardless of
+  # flag order. Supply the holder last in both groups.
+  set -- "$@" --set-literal "governance.handoffHolder=$holder_id" --set-string "governance.handoffHolder=$holder_id"
+fi
 "${HELM:-helm}" "$operation" "$release" "$destination" --namespace "$namespace" "${target[@]}" "$@"

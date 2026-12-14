@@ -356,6 +356,55 @@ amd_layer=$(fixture_gzip_layer "$amd_diff_id") || exit 1
 arm_layer=$(fixture_gzip_layer "$arm_diff_id") || exit 1
 plaintext_diff_id=$(fixture_blob 'not a tar archive')
 plaintext_layer=$(fixture_gzip_layer "$plaintext_diff_id") || exit 1
+# A stored ZIP with a local file header, CRC, central directory and end record.
+ruby -rzlib -e '
+  STDOUT.binmode
+  name = "layer.txt"
+  data = "z" * 131072
+  crc = Zlib.crc32(data)
+  local = [0x04034b50, 20, 0, 0, 0, 33, crc, data.bytesize, data.bytesize, name.bytesize, 0].pack("Vv5V3v2") + name + data
+  directory = [0x02014b50, 20, 20, 0, 0, 0, 33, crc, data.bytesize, data.bytesize, name.bytesize, 0, 0, 0, 0, 0, 0].pack("Vv6V3v5V2") + name
+  print local, directory, [0x06054b50, 0, 0, 1, 1, directory.bytesize, local.bytesize, 0].pack("Vv4V2v")
+' > "$tmp/layer.zip" || exit 1
+zip_diff_id=$(store_blob "$tmp/layer.zip") || exit 1
+zip_layer=$(fixture_gzip_layer "$zip_diff_id") || exit 1
+
+# Build single-entry tar variants with no EOF padding so header and payload
+# truncation can be tested independently of gzip and descriptors.
+ruby -e '
+  dir = ARGV.fetch(0)
+  header = "\0".b * 512
+  header[0, 5] = "entry"
+  header[100, 8] = "0000644\0"
+  header[108, 8] = "0000000\0"
+  header[116, 8] = "0000000\0"
+  header[124, 12] = "00000000001\0"
+  header[136, 12] = "00000000000\0"
+  header[156] = "0"
+  header[257, 8] = "ustar\x0000"
+  payload = "x" + "\0" * 511
+  checksum = lambda do |block, signed = false|
+    block[148, 8] = " " * 8
+    sum = signed ? block.unpack("c*").sum : block.bytes.sum
+    block[148, 8] = format("%06o\0 ", sum)
+  end
+
+  checksum.call(header)
+  File.binwrite("#{dir}/short-header", header.byteslice(0, 511))
+  File.binwrite("#{dir}/short-payload", header + payload.byteslice(0, 511))
+  bad_checksum = header.dup
+  bad_checksum[0] = "f"
+  File.binwrite("#{dir}/bad-checksum", bad_checksum + payload)
+  bad_type = header.dup
+  bad_type[156] = "Z"
+  checksum.call(bad_type)
+  File.binwrite("#{dir}/bad-type", bad_type + payload)
+  signed_base256 = header.dup
+  signed_base256[0] = "\xff".b
+  signed_base256[124, 12] = "\x80".b + "\0" * 10 + "\x01"
+  checksum.call(signed_base256, true)
+  File.binwrite("#{dir}/signed-base256", signed_base256 + payload)
+' "$tmp" || exit 1
 zstd_layer=
 if command -v zstd >/dev/null 2>&1; then
   zstd -qc < "$tmp/blobs/$amd_diff_id" > "$tmp/layer.zst" || exit 1
@@ -377,6 +426,7 @@ shared_arm_config=$(fixture_config arm64 "\"$amd_diff_id\"")
 empty_amd_config=$(fixture_config amd64 "\"$empty_layer\"")
 empty_arm_config=$(fixture_config arm64 "\"$empty_layer\"")
 plaintext_config=$(fixture_config amd64 "\"$plaintext_diff_id\"")
+zip_config=$(fixture_config amd64 "\"$zip_diff_id\"")
 zero_config=$(fixture_config amd64 "\"$zero_layer\"")
 duplicate_config=$(fixture_config amd64 "\"$amd_diff_id\",\"$amd_diff_id\"")
 ordered_config=$(fixture_config amd64 "\"$amd_diff_id\",\"$arm_diff_id\"")
@@ -396,7 +446,14 @@ wrong_diffid_config=$(fixture_config amd64 "\"$amd_layer\"")
   printf 'plaintext_layer=%s\nplaintext_diff_id=%s\nplaintext_config=%s\n' \
     "$plaintext_layer" "$plaintext_diff_id" "$plaintext_config"
   printf 'zero_layer=%s\nzero_config=%s\n' "$zero_layer" "$zero_config"
+  printf 'zip_layer=%s\nzip_config=%s\n' "$zip_layer" "$zip_config"
 } > "$tmp/blob-digests"
+for variant in short-header short-payload bad-checksum bad-type signed-base256; do
+  variant_diff_id=$(store_blob "$tmp/$variant") || exit 1
+  variant_layer=$(fixture_gzip_layer "$variant_diff_id") || exit 1
+  variant_config=$(fixture_config amd64 "\"$variant_diff_id\"") || exit 1
+  printf '%s %s\n' "$variant_layer" "$variant_config" > "$tmp/$variant.descriptors"
+done
 registry=$tmp/registry
 cat > "$registry" <<'REGISTRY'
 #!/bin/sh
@@ -476,6 +533,9 @@ case "$url" in
       swapped) amd_manifest_config=$swapped_config ;;
       empty-blob) amd_manifest_config=$empty_amd_config ;;
       plaintext-gzip) amd_manifest_layer=$plaintext_layer; amd_manifest_config=$plaintext_config ;;
+      zip-gzip) amd_manifest_layer=$zip_layer; amd_manifest_config=$zip_config ;;
+      short-header|short-payload|bad-checksum|bad-type|signed-base256)
+        read -r amd_manifest_layer amd_manifest_config < "$fixtures/$REGISTRY_LAYERS.descriptors" || exit 7 ;;
       plaintext-tar) amd_manifest_layer=$plaintext_diff_id; amd_manifest_config=$plaintext_config ;;
       zero-tar) amd_manifest_layer=$zero_layer; amd_manifest_config=$zero_config ;;
       truncated-gzip) amd_manifest_layer=$truncated_layer ;;
@@ -623,6 +683,15 @@ t "image verifier rejects a truncated gzip stream with the expected compressed d
   expect_registry_failure 200/blob-invalid REGISTRY_INDEX=both REGISTRY_LAYERS=truncated-gzip
 t "image verifier rejects gzip plaintext with matching descriptors and DiffID" \
   expect_registry_failure 200/blob-invalid REGISTRY_INDEX=both REGISTRY_LAYERS=plaintext-gzip
+t "image verifier rejects a gzip ZIP archive with matching descriptors and DiffID" \
+  expect_registry_failure 200/blob-invalid REGISTRY_INDEX=both REGISTRY_LAYERS=zip-gzip
+for variant in short-header short-payload bad-checksum bad-type; do
+  t "image verifier rejects tar fixture $variant with matching descriptors and DiffID" \
+    expect_registry_failure 200/blob-invalid REGISTRY_INDEX=both REGISTRY_LAYERS="$variant"
+done
+t "image verifier accepts a signed checksum and GNU base-256 size with block-aligned EOF" \
+  env REGISTRY_LAYERS=signed-base256 EXPECTED_PLATFORMS=linux/amd64,linux/arm64 CURL="$registry" \
+    "$root/scripts/ci/verify-image.sh" getbusbar/busbar both 1 0
 t "image verifier rejects uncompressed plaintext with matching descriptors and DiffID" \
   expect_registry_failure 200/blob-invalid REGISTRY_INDEX=both REGISTRY_LAYERS=plaintext-tar \
     LAYER_MEDIA_TYPE=application/vnd.oci.image.layer.v1.tar
@@ -734,12 +803,14 @@ if [ "${1:-}" != --without-helm ] && command -v helm >/dev/null 2>&1; then
   t "e2e reports the invalid rootfs" has "$tmp/publish.log" "HTTP 200/config-invalid"
   t "e2e invalid rootfs prevents chart repository requests" test ! -e "$tmp/store/.requests"
 
-  out=$(publish VERIFY_IMAGE_BIN= REGISTRY="$registry" REGISTRY_INDEX=both \
-    REGISTRY_LAYERS=plaintext-gzip PATH="$tmp/no-wait:$PATH"); rc=$?
-  printf '%s\n' "$out" > "$tmp/publish.log"
-  t "e2e refuses publish for gzip plaintext with matching descriptors and DiffID" test "$rc" -ne 0
-  t "e2e reports the invalid layer archive" has "$tmp/publish.log" "HTTP 200/blob-invalid"
-  t "e2e invalid layer archive prevents chart repository requests" test ! -e "$tmp/store/.requests"
+  for archive in plaintext-gzip zip-gzip; do
+    out=$(publish VERIFY_IMAGE_BIN= REGISTRY="$registry" REGISTRY_INDEX=both \
+      REGISTRY_LAYERS="$archive" PATH="$tmp/no-wait:$PATH"); rc=$?
+    printf '%s\n' "$out" > "$tmp/publish.log"
+    t "e2e refuses publish for $archive with matching descriptors and DiffID" test "$rc" -ne 0
+    t "e2e reports the invalid $archive layer archive" has "$tmp/publish.log" "HTTP 200/blob-invalid"
+    t "e2e $archive prevents chart repository requests" test ! -e "$tmp/store/.requests"
+  done
 
   for mode in unsupported-rootfs wrong-diffid; do
     case "$mode" in

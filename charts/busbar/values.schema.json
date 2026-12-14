@@ -95,6 +95,7 @@
       "properties": {
         "enabled": { "type": "boolean" },
         "workloadPaused": { "type": "boolean" },
+        "handoffHolder": { "type": "string" },
         "statefulSetNameOverride": { "type": "string", "maxLength": 52, "pattern": "^([a-z0-9]([-a-z0-9]*[a-z0-9])?)?$" },
         "adminTokenEnv": { "type": "string", "minLength": 1 },
         "store": {

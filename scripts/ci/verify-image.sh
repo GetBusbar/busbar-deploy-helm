@@ -29,6 +29,7 @@ if ! [[ "$platforms" =~ ^[a-z0-9]+/[a-z0-9]+(,[a-z0-9]+/[a-z0-9]+)*$ ]]; then
 fi
 command -v jq >/dev/null || { echo "FAIL: jq is required" >&2; exit 1; }
 command -v shasum >/dev/null || { echo "FAIL: shasum is required" >&2; exit 1; }
+command -v ruby >/dev/null || { echo "FAIL: ruby is required" >&2; exit 1; }
 
 request() {
   "${CURL:-curl}" --disable --connect-timeout 10 --max-time 30 -sS "$@"
@@ -53,12 +54,64 @@ layer_format() {
   esac
 }
 
+verify_tar_stream() {
+  ruby -e '
+    STDIN.binmode
+    zero = "\0" * 512
+    typeflags = "\00001234567gxLKSDMNV"
+    octal = /\A[ ]*([0-7]+)[\x00 ]*\z/
+    entries = false
+    zero_blocks = 0
+    begin
+      while (header = STDIN.read(512))
+        exit 1 unless header.bytesize == 512
+        if header == zero
+          zero_blocks += 1
+          next
+        end
+        exit 1 unless zero_blocks == 0
+
+        checksum = octal.match(header.byteslice(148, 8))
+        exit 1 unless checksum
+        header[148, 8] = " " * 8
+        unsigned = header.bytes.sum
+        signed = header.unpack("c*").sum
+        exit 1 unless [unsigned, signed].include?(checksum[1].to_i(8))
+        exit 1 unless typeflags.include?(header.byteslice(156, 1))
+
+        size_field = header.byteslice(124, 12)
+        if (size_field.getbyte(0) & 0x80) != 0
+          # GNU base-256 uses a marker bit followed by a signed integer.
+          exit 1 if (size_field.getbyte(0) & 0x40) != 0
+          size_field.setbyte(0, size_field.getbyte(0) & 0x7f)
+          size = size_field.unpack1("H*").to_i(16)
+        else
+          size_match = octal.match(size_field)
+          exit 1 unless size_match
+          size = size_match[1].to_i(8)
+        end
+        remaining = ((size + 511) / 512) * 512
+        while remaining > 0
+          length = [remaining, 65536].min
+          chunk = STDIN.read(length)
+          exit 1 unless chunk && chunk.bytesize == length
+          remaining -= length
+        end
+        entries = true
+      end
+      exit 1 unless entries || zero_blocks >= 2
+    ensure
+      # Keep the FIFO open until the producer finishes, even for invalid headers.
+      IO.copy_stream(STDIN, File::NULL)
+    end
+  '
+}
+
 # Stream the stored bytes once, checking the archive and DiffID on the uncompressed bytes.
 verify_layer() {
   local url="$1" work="$2" digest="$3" size="$4" format="$5"
   local count_pid tar_pid diff_pid= count sum decompressor= invalid=0
   local -a fifos=("$work/layer.fifo" "$work/tar.fifo")
-  local empty_sha256=e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855
   case "$format" in
     tar+gzip) decompressor=gzip ;;
     tar+zstd) decompressor=zstd ;;
@@ -68,13 +121,7 @@ verify_layer() {
     return 1
   fi
 
-  (
-    tar_status=0
-    tar -tf - >/dev/null 2>&1 || tar_status=$?
-    # tar can exit before EOF, whether it encounters corruption or an end-of-archive marker.
-    cat >/dev/null
-    exit "$tar_status"
-  ) < "$work/tar.fifo" &
+  verify_tar_stream < "$work/tar.fifo" &
   tar_pid=$!
   if [ -n "$decompressor" ]; then
     fifos=("$work/layer.fifo" "$work/diffid.fifo")
@@ -108,11 +155,6 @@ verify_layer() {
     return 1
   fi
   if [ -n "$diff_pid" ] && ! read -r sum _ < "$work/layer.diffid"; then
-    printf '%s' '200/blob-invalid'
-    return 1
-  fi
-  # BSD tar accepts EOF alone. An empty tar archive still has end-of-archive blocks.
-  if [ "$sum" = "$empty_sha256" ]; then
     printf '%s' '200/blob-invalid'
     return 1
   fi
