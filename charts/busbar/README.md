@@ -384,7 +384,7 @@ networkPolicy:
 | `secrets.existingSecret` | Use an existing Secret | `""` |
 | `secrets.data` | Key/value secret data injected as env vars | `{}` |
 | `governance.enabled` | Enable governance (StatefulSet + PVC, replicas=1) | `false` |
-| `governance.adminTokenEnv` | Secret key holding the admin token | `ADMIN_TOKEN_SHA256` |
+| `governance.adminTokenEnv` | Secret key holding the 64-character lowercase SHA-256 hex digest of the admin token | `ADMIN_TOKEN_SHA256` |
 | `governance.store.module` | `store:` module. Non-`memory` needs a signed store plugin you supply | `memory` |
 | `governance.dbPath` | Governance DB path (`store.settings.db_path`, non-`memory` only) | `/var/lib/busbar/governance.db` |
 | `governance.workloadPaused` | Remove workload controllers during a staged handoff | `false` |

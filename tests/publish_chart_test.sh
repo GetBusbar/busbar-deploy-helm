@@ -422,8 +422,8 @@ ruby -e '
   long_data = entry.call("0", "x" * 513, 1)
   size = record.call("size=513\n")
   File.binwrite("#{dir}/pax-valid", entry.call("x", size) + long_data + data + eof)
-  File.binwrite("#{dir}/pax-global", entry.call("g", size) + long_data +
-    entry.call("x", record.call("size=1\n")) + data + long_data + eof)
+  File.binwrite("#{dir}/pax-global", entry.call("g", record.call("comment=release\n")) +
+    entry.call("x", size) + long_data + data + eof)
   File.binwrite("#{dir}/gnu-valid", entry.call("L", "long-name\0") +
     entry.call("K", "long-link\0") + entry.call("2", "") + eof)
 
@@ -443,6 +443,7 @@ ruby -e '
     File.binwrite("#{dir}/pax-#{name}", entry.call("x", bytes) + data + eof)
   end
   File.binwrite("#{dir}/pax-global-invalid", entry.call("g", "99 size=1\n") + data + eof)
+  File.binwrite("#{dir}/pax-global-size", entry.call("g", size) + long_data + eof)
   File.binwrite("#{dir}/pax-oversize", entry.call("x", "\0" * 1_048_577) + data + eof)
   File.binwrite("#{dir}/pax-short-padding", entry.call("x", size).byteslice(0, 1023))
   File.binwrite("#{dir}/pax-dangling", data + entry.call("x", size) + eof)
@@ -497,7 +498,7 @@ wrong_diffid_config=$(fixture_config amd64 "\"$amd_layer\"")
 } > "$tmp/blob-digests"
 pax_invalid='pax-length pax-leading-zero pax-newline pax-empty-key pax-missing-equals pax-nul-key
   pax-invalid-utf8 pax-negative-size pax-nonnumeric-size pax-overflow-size pax-unparsed-tail
-  pax-global-invalid pax-oversize pax-short-padding pax-dangling pax-short-target pax-trailing-data
+  pax-global-invalid pax-global-size pax-oversize pax-short-padding pax-dangling pax-short-target pax-trailing-data
   gnu-dangling gnu-short-padding gnu-oversize'
 pax_valid='pax-valid pax-global gnu-valid'
 for variant in short-header short-payload bad-checksum bad-type signed-base256 $pax_invalid $pax_valid; do

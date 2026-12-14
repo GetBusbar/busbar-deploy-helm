@@ -98,7 +98,6 @@ verify_tar_stream() {
     entries = false
     zero_blocks = 0
     pending_metadata = false
-    global_size = nil
     file_size = nil
     begin
       while (header = STDIN.read(512))
@@ -138,14 +137,14 @@ verify_tar_stream() {
           when "x"
             file_size = pax_size(payload) || file_size
           when "g"
-            global_size = pax_size(payload) || global_size
+            exit 1 unless pax_size(payload).nil?
           end
           pending_metadata = true unless type == "g"
           entries = true
           next
         end
 
-        size = file_size || global_size || size
+        size = file_size || size
         remaining = ((size + 511) / 512) * 512
         while remaining > 0
           length = [remaining, 65536].min
