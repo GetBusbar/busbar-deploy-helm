@@ -62,10 +62,10 @@ verify_layer() {
 }
 
 # Validate every descriptor before downloading blobs, preserving distinct sizes
-# for the same digest. The config is the first row for platform detection.
+# for the same digest. Emit the original layer count before deduplicating downloads.
 verify_manifest_blobs() {
   local manifest="$1" url="$2" work="$3" expected="$4"
-  local blobs config_digest config_size digest size status
+  local blobs layer_count config_digest config_size digest size status verified_size
   if ! blobs=$(jq -er '
     def digest_ok: type == "string" and length == 71 and test("^sha256:[a-f0-9]{64}$");
     def size_ok: type == "number" and . == floor and . >= 0;
@@ -77,7 +77,7 @@ verify_manifest_blobs() {
     | ($pairs | unique) as $unique
     | select($unique | length <= 256)
     | if any($unique | group_by(.[0])[]; length > 1) then "conflicting-sizes"
-      else ($pairs[0], ($unique[] | select(. != $pairs[0])) | @tsv)
+      else (.layers | length), ($pairs[0], ($unique[] | select(. != $pairs[0])) | @tsv)
       end
   ' "$manifest"); then
     printf '%s' '200/malformed-manifest'
@@ -88,7 +88,13 @@ verify_manifest_blobs() {
     return 1
   fi
   {
+    read -r layer_count
     IFS=$'\t' read -r config_digest config_size
+    verified_size=$(awk -v digest="$config_digest" '$1 == digest { print $2; exit }' "$work/verified_blobs") || return 1
+    if [ -n "$verified_size" ] && [ "$verified_size" != "$config_size" ]; then
+      printf '%s' '200/blob-invalid'
+      return 1
+    fi
     status="$(request --fail --location -o "$work/config" -w '%{http_code}' \
       -H "@$work/auth" "$url/blobs/$config_digest")" || status=000
     if [ "$status" != 200 ]; then
@@ -99,6 +105,15 @@ verify_manifest_blobs() {
       printf '%s' '200/blob-invalid'
       return 1
     fi
+    if ! jq -es --argjson layer_count "$layer_count" '
+      select(length == 1) | .[0] | objects | .rootfs | objects
+      | .type == "layers"
+        and (.diff_ids | type == "array" and length == $layer_count
+          and all(.[]; type == "string" and length == 71 and test("^sha256:[a-f0-9]{64}$")))
+    ' "$work/config" >/dev/null; then
+      printf '%s' '200/config-invalid'
+      return 1
+    fi
     if ! jq -e --arg expected "$expected" '
       "\(.os)/\(.architecture)" as $actual
       | $expected | split(",") | all(. == $actual)
@@ -106,8 +121,20 @@ verify_manifest_blobs() {
       printf '%s' '200/platform-mismatch'
       return 1
     fi
+    if [ -z "$verified_size" ]; then
+      printf '%s\t%s\n' "$config_digest" "$config_size" >> "$work/verified_blobs" || return 1
+    fi
     while IFS=$'\t' read -r digest size; do
+      verified_size=$(awk -v digest="$digest" '$1 == digest { print $2; exit }' "$work/verified_blobs") || return 1
+      if [ -n "$verified_size" ]; then
+        if [ "$verified_size" != "$size" ]; then
+          printf '%s' '200/blob-invalid'
+          return 1
+        fi
+        continue
+      fi
       verify_layer "$url" "$work" "$digest" "$size" || return 1
+      printf '%s\t%s\n' "$digest" "$size" >> "$work/verified_blobs" || return 1
     done
   } <<< "$blobs"
 }
@@ -122,6 +149,8 @@ manifest_status() (
   work="$(mktemp -d)" || return 1
   trap 'rm -rf "$work"' EXIT
   mkfifo "$work/layer.fifo" || return 1
+  # Share verified descriptors across child manifests for this attempt.
+  : > "$work/verified_blobs" || return 1
   printf 'Authorization: Bearer %s\n' "$token" > "$work/auth" || return 1
   status="$(request -o "$work/manifest" -w '%{http_code}' \
     -H "@$work/auth" -H "Accept: ${ACCEPT}" "$url/manifests/$tag")" || return 1

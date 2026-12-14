@@ -29,7 +29,9 @@ if ! [[ ${#release} -le 53 && $release =~ ^$label(\.$label)*$ ]]; then
   exit 2
 fi
 
-if ! resources=$("$KUBECTL" "${kube_args[@]}" --namespace "$namespace" get deployments,statefulsets,pods \
+request_timeout=${KUBECTL_REQUEST_TIMEOUT:-30s}
+[[ $request_timeout =~ ^[1-9][0-9]*[smh]$ ]] || request_timeout=30s
+if ! resources=$("$KUBECTL" "${kube_args[@]}" --namespace "$namespace" "--request-timeout=$request_timeout" get deployments,statefulsets,pods \
   --selector "app.kubernetes.io/instance=$release" --output json); then
   echo "handoff preflight: kubectl could not verify '$release' in namespace '$namespace' in context '$kube_context'" >&2
   exit 1

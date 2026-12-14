@@ -7,6 +7,7 @@ trap 'rm -rf "$work"' EXIT
 export KUBECTL="$work/kubectl" FIXTURE="$work/resources" CURRENT_CONTEXT=idle-cluster
 export TARGET_KUBECONFIG="$work/target kubeconfig"
 export KUBECTL_CALLS="$work/kubectl-calls"
+unset KUBECTL_REQUEST_TIMEOUT
 cat > "$KUBECTL" <<'STUB'
 #!/usr/bin/env bash
 set -eu
@@ -20,9 +21,11 @@ if [[ ${REQUIRE_KUBECONFIG:-0} == 1 ]]; then
   [[ $1 == --kubeconfig && $2 == "$TARGET_KUBECONFIG" ]] || exit 2
   shift 2
 fi
-[[ $# -eq 8 && $1 == --namespace && $2 == handoff-test && $3 == get &&
-   $4 == deployments,statefulsets,pods && $5 == --selector &&
-   $6 == app.kubernetes.io/instance=team.prod && $7 == --output && $8 == json ]] || exit 2
+[[ $1 == --namespace && $2 == handoff-test && $3 == "--request-timeout=${EXPECTED_REQUEST_TIMEOUT:-30s}" ]] || exit 2
+shift 3
+[[ $# -eq 6 && $1 == get &&
+   $2 == deployments,statefulsets,pods && $3 == --selector &&
+   $4 == app.kubernetes.io/instance=team.prod && $5 == --output && $6 == json ]] || exit 2
 if [[ ${KUBECTL_ERROR:-0} == 1 ]]; then
   echo 'forbidden' >&2
   exit 1
@@ -74,6 +77,8 @@ printf '%s\n' '{"items":[{"kind":"Pod","metadata":{"name":"helm-test","labels":{
 "$preflight" "${target[@]}" handoff-test team.prod
 printf '%s\n' '{"items":[]}' > "$FIXTURE"
 "$preflight" "${target[@]}" handoff-test team.prod
+KUBECTL_REQUEST_TIMEOUT=2m EXPECTED_REQUEST_TIMEOUT=2m "$preflight" "${target[@]}" handoff-test team.prod
+KUBECTL_REQUEST_TIMEOUT=0s "$preflight" "${target[@]}" handoff-test team.prod
 KUBECTL_ERROR=1 expect_blocked forbidden 'kubectl could not verify'
 printf '%s\n' '{}' > "$FIXTURE"
 expect_blocked 'could not read resources'

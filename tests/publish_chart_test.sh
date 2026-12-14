@@ -2,6 +2,7 @@
 # Tests for the chart publish path: CI job shape, every refusal in scripts/ci/publish_chart.sh, and an
 # end-to-end publish against a local bare repository standing in for the GitLab remote.
 # Run: sh tests/publish_chart_test.sh   (needs helm and git on PATH)
+# Use --without-helm to run the static checks and registry fixtures only.
 set -u
 root=$(cd "$(dirname "$0")/.." && pwd)
 script=$root/scripts/ci/publish_chart.sh
@@ -150,7 +151,9 @@ printf '%s %s\n' "$1" "$2" > "$STORE/.image"
 VERIFY
 chmod +x "$verifier"
 
-if ! command -v helm >/dev/null 2>&1; then
+if [ "${1:-}" = --without-helm ]; then
+  :
+elif ! command -v helm >/dev/null 2>&1; then
   bad "helm is required for the end-to-end cases"
 else
   gitenv="GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@example.invalid GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@example.invalid"
@@ -163,6 +166,19 @@ else
     rm -rf "$tmp/work/charts/busbar/tests"
     cp "$script" "$tmp/work/scripts/ci/"
     cp "$root/scripts/ci/verify-image.sh" "$tmp/work/scripts/ci/"
+    if [ -n "${1:-}" ]; then
+      cat > "$tmp/work/charts/busbar/Chart.yaml" <<CHART
+appVersion: '1.6.7' # fallback tag
+name: busbar
+apiVersion: v2
+version: "$version" # release version
+CHART
+      cat > "$tmp/work/charts/busbar/values.yaml" <<VALUES
+image:
+    tag: $1 # explicit tag or empty fallback
+    repository: getbusbar/busbar # Docker Hub
+VALUES
+    fi
     # One backfillable old chart, as the real docs/index.yaml has (its bytes and digest are the stub's).
     printf 'old chart bytes' > "$tmp/gh/busbar-0.2.10.tgz"
     dg=$(shasum -a 256 "$tmp/gh/busbar-0.2.10.tgz" | cut -d' ' -f1)
@@ -192,6 +208,16 @@ else
   t "e2e passes the packaged default image to the verifier" has "$tmp/store/.image" \
     "getbusbar/busbar $(sed -n 's/^appVersion: "\(.*\)"$/\1/p' "$root/charts/busbar/Chart.yaml")"
   t "e2e no index, archive, or backfill requests before verification" test ! -e "$tmp/store/.requests"
+
+  for image_tag in "''" '"v2.3.4"'; do
+    setup "$image_tag"
+    expected_tag=1.6.7
+    [ "$image_tag" != '"v2.3.4"' ] || expected_tag=v2.3.4
+    out=$(publish VERIFY_IMAGE_FAIL=1); rc=$?
+    t "e2e refuses the unverified YAML image with tag $image_tag" test "$rc" -ne 0
+    t "e2e parses YAML metadata and defaults with tag $image_tag" has "$tmp/store/.image" "getbusbar/busbar $expected_tag"
+    t "e2e verification failure for tag $image_tag prevents repository requests" test ! -e "$tmp/store/.requests"
+  done
 
   setup
   refs_before=$(git -C "$tmp/remote.git" for-each-ref --format='%(refname) %(objectname)')
@@ -302,13 +328,26 @@ fixture_blob() {
   printf '%s' "$1" > "$tmp/blobs/$digest"
   printf '%s' "$digest"
 }
-amd_config=$(fixture_blob '{"os":"linux","architecture":"amd64"}')
-arm_config=$(fixture_blob '{"os":"linux","architecture":"arm64"}')
 amd_layer=$(fixture_blob 'amd64 layer bytes')
 arm_layer=$(fixture_blob 'arm64 layer bytes')
 empty_layer=$(fixture_blob '')
-printf 'amd_config=%s\narm_config=%s\namd_layer=%s\narm_layer=%s\nempty_layer=%s\n' \
-  "$amd_config" "$arm_config" "$amd_layer" "$arm_layer" "$empty_layer" > "$tmp/blob-digests"
+fixture_config() {
+  fixture_blob "{\"os\":\"linux\",\"architecture\":\"$1\",\"rootfs\":{\"type\":\"layers\",\"diff_ids\":[$2]}}"
+}
+amd_config=$(fixture_config amd64 "\"$amd_layer\"")
+arm_config=$(fixture_config arm64 "\"$arm_layer\"")
+shared_arm_config=$(fixture_config arm64 "\"$amd_layer\"")
+empty_amd_config=$(fixture_config amd64 "\"$empty_layer\"")
+empty_arm_config=$(fixture_config arm64 "\"$empty_layer\"")
+duplicate_config=$(fixture_config amd64 "\"$amd_layer\",\"$amd_layer\"")
+invalid_config=$(fixture_config amd64 '')
+{
+  printf 'amd_config=%s\narm_config=%s\namd_layer=%s\narm_layer=%s\nempty_layer=%s\n' \
+    "$amd_config" "$arm_config" "$amd_layer" "$arm_layer" "$empty_layer"
+  printf 'duplicate_config=%s\ninvalid_config=%s\n' "$duplicate_config" "$invalid_config"
+  printf 'shared_arm_config=%s\nempty_amd_config=%s\nempty_arm_config=%s\n' \
+    "$shared_arm_config" "$empty_amd_config" "$empty_arm_config"
+} > "$tmp/blob-digests"
 registry=$tmp/registry
 cat > "$registry" <<'REGISTRY'
 #!/bin/sh
@@ -348,7 +387,7 @@ manifest() {
     unbounded)
       layers=$(jq -nc '[range(1; 257) | tostring | ("0000000000000000000000000000000000000000000000000000000000000000" + .)[-64:] | {digest: ("sha256:" + .), size: 0}]') || exit 7 ;;
     empty-blob) layers="[$(descriptor "$empty_layer" "$(blob_size "$empty_layer")")]" ;;
-      duplicate) layers="[$(descriptor "$layer_digest" "$layer_size"),$(descriptor "$layer_digest" "$layer_size")]" ;;
+    duplicate) layers="[$(descriptor "$layer_digest" "$layer_size"),$(descriptor "$layer_digest" "$layer_size")]" ;;
     conflicting-sizes) layers="[$(descriptor "$layer_digest" "$layer_size"),$(descriptor "$layer_digest" "$((layer_size + 1))")]" ;;
     negative|fractional|string)
       case "$REGISTRY_LAYERS" in
@@ -375,10 +414,24 @@ case "$url" in
   https://auth.docker.io/*) printf '%s\n' '{"token":"test-token"}' ;;
   */manifests/*)
     [ "$method" = GET ] && [ -n "$out" ] && [ "$out" != /dev/null ] || exit 7
-    amd_manifest=$(manifest "$amd_layer" "$amd_config") || exit 7
+    amd_manifest_config=$amd_config
+    case "${REGISTRY_LAYERS:-}" in
+      duplicate) amd_manifest_config=$duplicate_config ;;
+      empty-blob) amd_manifest_config=$empty_amd_config ;;
+    esac
+    [ "${REGISTRY_INDEX:-}" != invalid-rootfs ] || amd_manifest_config=$invalid_config
+    amd_manifest=$(manifest "$amd_layer" "$amd_manifest_config") || exit 7
     arm_manifest_config=$arm_config
+    [ "${REGISTRY_LAYERS:-}" != empty-blob ] || arm_manifest_config=$empty_arm_config
     [ "${REGISTRY_INDEX:-}" != wrong-arm-config ] || arm_manifest_config=$amd_config
-    arm_manifest=$(manifest "$arm_layer" "$arm_manifest_config") || exit 7
+    arm_manifest_layer=$arm_layer
+    case "${REGISTRY_INDEX:-}" in
+      shared-layer|conflicting-shared-layer)
+        arm_manifest_layer=$amd_layer
+        arm_manifest_config=$shared_arm_config ;;
+    esac
+    [ "${REGISTRY_INDEX:-}" != conflicting-shared-layer ] || LAYER_SIZE_DELTA=1
+    arm_manifest=$(manifest "$arm_manifest_layer" "$arm_manifest_config") || exit 7
     amd_digest=$(manifest_digest "$amd_manifest") || exit 7
     arm_digest=$(manifest_digest "$arm_manifest") || exit 7
     case "$url" in
@@ -402,7 +455,7 @@ case "$url" in
         amd=$(child_descriptor "$amd_manifest" "$amd_digest" amd64)
         arm=$(child_descriptor "$arm_manifest" "$arm_digest" arm64)
         case "${REGISTRY_INDEX:-${url##*/}}" in
-          both|missing-child|wrong-arm-config|wrong-child-digest) manifests="$amd,$arm" ;;
+          both|missing-child|wrong-arm-config|wrong-child-digest|invalid-rootfs|shared-layer|conflicting-shared-layer) manifests="$amd,$arm" ;;
           arm64) manifests=$arm ;;
           *) manifests=$amd ;;
         esac
@@ -488,6 +541,17 @@ t "image verifier accepts repeated descriptors with matching sizes" \
     EXPECTED_PLATFORMS=linux/amd64 CURL="$registry" "$root/scripts/ci/verify-image.sh" getbusbar/busbar fixture 1 0
 t "image verifier downloads a repeated layer only once" \
   test "$(grep -Fc "$amd_layer" "$tmp/duplicate-requests")" -eq 1
+t "image verifier rejects an empty rootfs with one manifest layer" \
+  expect_registry_failure 200/config-invalid REGISTRY_INDEX=invalid-rootfs
+t "image verifier accepts a layer shared across both architectures" \
+  env BLOB_REQUESTS="$tmp/shared-requests" REGISTRY_INDEX=shared-layer EXPECTED_PLATFORMS=linux/amd64,linux/arm64 \
+    CURL="$registry" "$root/scripts/ci/verify-image.sh" getbusbar/busbar fixture 1 0
+t "image verifier downloads a shared layer only once" \
+  test "$(grep -Fc "$amd_layer" "$tmp/shared-requests")" -eq 1
+t "image verifier rejects a conflicting size across architectures" \
+  expect_registry_failure 200/blob-invalid REGISTRY_INDEX=conflicting-shared-layer BLOB_REQUESTS="$tmp/conflict-requests"
+t "image verifier rejects a conflicting size before requesting the layer again" \
+  test "$(grep -Fc "$amd_layer" "$tmp/conflict-requests")" -eq 1
 t "image verifier rejects a negative child descriptor size" \
   expect_registry_failure 200/platform-mismatch REGISTRY_INDEX=both CHILD_SIZE_DELTA=-9999
 for manifest_mode in both single; do
@@ -517,7 +581,7 @@ for manifest_mode in both single; do
   done
 done
 
-if command -v helm >/dev/null 2>&1; then
+if [ "${1:-}" != --without-helm ] && command -v helm >/dev/null 2>&1; then
   setup
   # Skip the verifier's retry delays while keeping its production entry point.
   mkdir "$tmp/no-wait"
@@ -542,6 +606,12 @@ if command -v helm >/dev/null 2>&1; then
   t "e2e reports the child config platform mismatch" has "$tmp/publish.log" "HTTP 200/platform-mismatch"
   t "e2e reports image verification failure for the mismatched config" has "$tmp/publish.log" "default image verification failed"
   t "e2e mismatched config prevents chart repository requests" test ! -e "$tmp/store/.requests"
+
+  out=$(publish VERIFY_IMAGE_BIN= REGISTRY="$registry" REGISTRY_INDEX=invalid-rootfs PATH="$tmp/no-wait:$PATH"); rc=$?
+  printf '%s\n' "$out" > "$tmp/publish.log"
+  t "e2e refuses publish when the config declares too few diff IDs" test "$rc" -ne 0
+  t "e2e reports the invalid rootfs" has "$tmp/publish.log" "HTTP 200/config-invalid"
+  t "e2e invalid rootfs prevents chart repository requests" test ! -e "$tmp/store/.requests"
 
   out=$(publish VERIFY_IMAGE_BIN= REGISTRY="$registry" REGISTRY_INDEX=both \
     CORRUPT_BLOB="$arm_layer" PATH="$tmp/no-wait:$PATH"); rc=$?

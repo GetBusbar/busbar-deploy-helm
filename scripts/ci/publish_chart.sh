@@ -12,7 +12,7 @@
 # release assets): each is fetched from its release URL, checked against the index digest, uploaded once, and its
 # index entry is rewritten to the R2 URL, so the new repository carries every release.
 #
-# Needs: helm, curl, git, jq, tar and shasum on PATH; BUSBAR_DL_TOKEN.
+# Needs: helm, curl, git, jq, ruby, tar and shasum on PATH; BUSBAR_DL_TOKEN.
 # HELM_REPO_URL, HELM_UPLOAD_URL, CURL and VERIFY_IMAGE_BIN support the test harness.
 set -eu
 
@@ -28,8 +28,15 @@ esac
 printf '%s\n' "$version" | grep -Eq '^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$' \
   || fail "refusing: tag '$tag' is not chart-vX.Y.Z"
 
+command -v ruby >/dev/null 2>&1 || fail "ruby is required to parse chart YAML"
+yaml_json() {
+  ruby -ryaml -rjson -e 'puts JSON.generate(YAML.safe_load(STDIN.read, aliases: true))'
+}
+
 root=$(git rev-parse --show-toplevel)
-chart_version=$(sed -n 's/^version:[[:space:]]*//p' "$root/charts/busbar/Chart.yaml" | head -n 1 | sed -E 's/^"(.*)"$/\1/; s/^'\''(.*)'\''$/\1/')
+metadata=$(yaml_json < "$root/charts/busbar/Chart.yaml") || fail "cannot parse charts/busbar/Chart.yaml"
+chart_version=$(printf '%s\n' "$metadata" | jq -er '.version | strings') \
+  || fail "cannot read version from charts/busbar/Chart.yaml"
 [ "$chart_version" = "$version" ] || fail "refusing: tag says $version but charts/busbar/Chart.yaml says '$chart_version'"
 
 remote=${PUBLISH_REMOTE:-origin}
@@ -87,25 +94,21 @@ read_status() {
 }
 status() { read_status --head --output /dev/null "$1"; }
 
-# Helm parses the archive. Read the scalar metadata and the chart's image defaults
+# Helm reads the archive. Parse its metadata and the chart's image defaults
 # from its output using the same empty-tag fallback as the pod template.
-scalar() {
-  sed -E 's/^[[:space:]]+//; s/[[:space:]]+$//; s/^"(.*)"$/\1/; s/^'\''(.*)'\''$/\1/'
-}
 archive_image() {
-  metadata=$(helm show chart "$1") || fail "cannot read Chart.yaml from $1"
-  name=$(printf '%s\n' "$metadata" | sed -n 's/^name://p' | scalar)
-  stored_version=$(printf '%s\n' "$metadata" | sed -n 's/^version://p' | scalar)
-  [ "$name" = busbar ] && [ "$stored_version" = "$version" ] || fail "$1 is not a busbar $version chart archive"
-  values=$(helm show values "$1") || fail "cannot read values.yaml from $1"
-  image_values=$(printf '%s\n' "$values" | awk '/^image:[[:space:]]*$/ { image=1; next } /^[^[:space:]#]/ { image=0 } image')
-  image_repo=$(printf '%s\n' "$image_values" | sed -n 's/^  repository://p' | scalar)
-  image_tag=$(printf '%s\n' "$image_values" | sed -n 's/^  tag://p' | scalar)
-  if [ -z "$image_tag" ]; then
-    image_tag=$(printf '%s\n' "$metadata" | sed -n 's/^appVersion://p' | scalar)
-  fi
-  [ -n "$image_repo" ] && [ -n "$image_tag" ] || fail "cannot resolve the default image from $1"
-  printf '%s:%s\n' "$image_repo" "$image_tag"
+  helm show chart "$1" > "$out/chart.yaml" || fail "cannot read Chart.yaml from $1"
+  metadata=$(yaml_json < "$out/chart.yaml") || fail "cannot parse Chart.yaml from $1"
+  printf '%s\n' "$metadata" | jq -e --arg version "$version" '.name == "busbar" and .version == $version' >/dev/null \
+    || fail "$1 is not a busbar $version chart archive"
+  helm show values "$1" > "$out/values.yaml" || fail "cannot read values.yaml from $1"
+  values=$(yaml_json < "$out/values.yaml") || fail "cannot parse values.yaml from $1"
+  printf '%s\n' "$values" | jq -er --argjson chart "$metadata" '
+    def nonempty: strings | select(length > 0);
+    (.image.repository | nonempty) as $repository
+    | (.image.tag | if . == null or . == "" then $chart.appVersion else . end | nonempty) as $tag
+    | "\($repository):\($tag)"
+  ' || fail "cannot resolve the default image from $1"
 }
 
 # Hash extracted file contents and paths in a stable order. Tar ordering and
