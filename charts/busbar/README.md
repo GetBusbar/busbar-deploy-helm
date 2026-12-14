@@ -151,12 +151,20 @@ scripts/handoff-upgrade.sh --kube-context <context> --kubeconfig <path> <namespa
 scripts/handoff-rollback.sh --kube-context <context> --kubeconfig <path> <namespace> <release-name> <revision>
 ```
 
-The handoff scripts need permission to create and delete
-`leases.coordination.k8s.io` in the release namespace. On a live upgrade the Helm
-identity also needs permission to get the Lease. The chart rejects a live upgrade
-while a Lease exists with any operation other than `upgrade`. If a Lease is left
-behind after an interrupted operation or a failed deletion, confirm that the
-recorded holder has stopped before deleting the Lease and retrying.
+Both `handoff-upgrade.sh` and `handoff-rollback.sh` require `create`, `get`, and
+`delete` on `leases.coordination.k8s.io` in the release namespace. They check
+these permissions before creating the Lease. On a live upgrade the Helm identity
+also needs `get` on `leases.coordination.k8s.io` in the release namespace.
+The chart rejects a live upgrade while a Lease exists with any operation other
+than `upgrade`. If a Lease is left behind after an interrupted operation or failed
+cleanup, confirm that the recorded holder has stopped before deleting the Lease
+and retrying. The handoff scripts report cleanup failures and exit nonzero even
+when Helm succeeds.
+
+The upgrade script checks whether the target chart accepts the handoff holder
+before creating the Lease. It reads the local schema when available, using
+`tar` for a packaged chart. For other targets, it reads the chart defaults using
+`helm show values` and Ruby.
 
 On a live, unpaused upgrade, the chart rejects rendering if any opposite-kind
 controller carries the release's selector labels, even if its name differs from

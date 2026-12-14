@@ -404,6 +404,53 @@ ruby -e '
   signed_base256[124, 12] = "\x80".b + "\0" * 10 + "\x01"
   checksum.call(signed_base256, true)
   File.binwrite("#{dir}/signed-base256", signed_base256 + payload)
+
+  entry = lambda do |type, bytes, declared_size = bytes.bytesize|
+    block = header.dup
+    block[156] = type
+    block[124, 12] = format("%011o\0", declared_size)
+    checksum.call(block)
+    block + bytes.b + "\0" * (-bytes.bytesize % 512)
+  end
+  record = lambda do |body|
+    length = body.bytesize + 2
+    length = body.bytesize + length.to_s.bytesize + 1 until length == body.bytesize + length.to_s.bytesize + 1
+    "#{length} #{body}"
+  end
+  eof = "\0" * 1024
+  data = entry.call("0", "x")
+  long_data = entry.call("0", "x" * 513, 1)
+  size = record.call("size=513\n")
+  File.binwrite("#{dir}/pax-valid", entry.call("x", size) + long_data + data + eof)
+  File.binwrite("#{dir}/pax-global", entry.call("g", size) + long_data +
+    entry.call("x", record.call("size=1\n")) + data + long_data + eof)
+  File.binwrite("#{dir}/gnu-valid", entry.call("L", "long-name\0") +
+    entry.call("K", "long-link\0") + entry.call("2", "") + eof)
+
+  {
+    "length" => "99 size=1\n",
+    "leading-zero" => "09 key=x\n",
+    "newline" => record.call("path=file!"),
+    "empty-key" => record.call("=value\n"),
+    "missing-equals" => record.call("path\n"),
+    "nul-key" => record.call("pa\0th=file\n"),
+    "invalid-utf8" => record.call("pa\xffth=file\n".b),
+    "negative-size" => record.call("size=-1\n"),
+    "nonnumeric-size" => record.call("size=one\n"),
+    "overflow-size" => record.call("size=9223372036854775808\n"),
+    "unparsed-tail" => size + "junk"
+  }.each do |name, bytes|
+    File.binwrite("#{dir}/pax-#{name}", entry.call("x", bytes) + data + eof)
+  end
+  File.binwrite("#{dir}/pax-global-invalid", entry.call("g", "99 size=1\n") + data + eof)
+  File.binwrite("#{dir}/pax-oversize", entry.call("x", "\0" * 1_048_577) + data + eof)
+  File.binwrite("#{dir}/pax-short-padding", entry.call("x", size).byteslice(0, 1023))
+  File.binwrite("#{dir}/pax-dangling", data + entry.call("x", size) + eof)
+  File.binwrite("#{dir}/pax-short-target", entry.call("x", size) + data)
+  File.binwrite("#{dir}/pax-trailing-data", entry.call("x", size) + long_data + eof + data)
+  File.binwrite("#{dir}/gnu-dangling", data + entry.call("K", "long-link\0"))
+  File.binwrite("#{dir}/gnu-short-padding", entry.call("L", "long-name\0").byteslice(0, 1023))
+  File.binwrite("#{dir}/gnu-oversize", entry.call("L", "\0" * 1_048_577) + data + eof)
 ' "$tmp" || exit 1
 zstd_layer=
 if command -v zstd >/dev/null 2>&1; then
@@ -448,7 +495,12 @@ wrong_diffid_config=$(fixture_config amd64 "\"$amd_layer\"")
   printf 'zero_layer=%s\nzero_config=%s\n' "$zero_layer" "$zero_config"
   printf 'zip_layer=%s\nzip_config=%s\n' "$zip_layer" "$zip_config"
 } > "$tmp/blob-digests"
-for variant in short-header short-payload bad-checksum bad-type signed-base256; do
+pax_invalid='pax-length pax-leading-zero pax-newline pax-empty-key pax-missing-equals pax-nul-key
+  pax-invalid-utf8 pax-negative-size pax-nonnumeric-size pax-overflow-size pax-unparsed-tail
+  pax-global-invalid pax-oversize pax-short-padding pax-dangling pax-short-target pax-trailing-data
+  gnu-dangling gnu-short-padding gnu-oversize'
+pax_valid='pax-valid pax-global gnu-valid'
+for variant in short-header short-payload bad-checksum bad-type signed-base256 $pax_invalid $pax_valid; do
   variant_diff_id=$(store_blob "$tmp/$variant") || exit 1
   variant_layer=$(fixture_gzip_layer "$variant_diff_id") || exit 1
   variant_config=$(fixture_config amd64 "\"$variant_diff_id\"") || exit 1
@@ -534,7 +586,7 @@ case "$url" in
       empty-blob) amd_manifest_config=$empty_amd_config ;;
       plaintext-gzip) amd_manifest_layer=$plaintext_layer; amd_manifest_config=$plaintext_config ;;
       zip-gzip) amd_manifest_layer=$zip_layer; amd_manifest_config=$zip_config ;;
-      short-header|short-payload|bad-checksum|bad-type|signed-base256)
+      short-header|short-payload|bad-checksum|bad-type|signed-base256|pax-*|gnu-*)
         read -r amd_manifest_layer amd_manifest_config < "$fixtures/$REGISTRY_LAYERS.descriptors" || exit 7 ;;
       plaintext-tar) amd_manifest_layer=$plaintext_diff_id; amd_manifest_config=$plaintext_config ;;
       zero-tar) amd_manifest_layer=$zero_layer; amd_manifest_config=$zero_config ;;
@@ -685,9 +737,14 @@ t "image verifier rejects gzip plaintext with matching descriptors and DiffID" \
   expect_registry_failure 200/blob-invalid REGISTRY_INDEX=both REGISTRY_LAYERS=plaintext-gzip
 t "image verifier rejects a gzip ZIP archive with matching descriptors and DiffID" \
   expect_registry_failure 200/blob-invalid REGISTRY_INDEX=both REGISTRY_LAYERS=zip-gzip
-for variant in short-header short-payload bad-checksum bad-type; do
+for variant in short-header short-payload bad-checksum bad-type $pax_invalid; do
   t "image verifier rejects tar fixture $variant with matching descriptors and DiffID" \
     expect_registry_failure 200/blob-invalid REGISTRY_INDEX=both REGISTRY_LAYERS="$variant"
+done
+for variant in $pax_valid; do
+  t "image verifier accepts tar fixture $variant with matching descriptors and DiffID" \
+    env REGISTRY_LAYERS="$variant" EXPECTED_PLATFORMS=linux/amd64,linux/arm64 CURL="$registry" \
+      "$root/scripts/ci/verify-image.sh" getbusbar/busbar both 1 0
 done
 t "image verifier accepts a signed checksum and GNU base-256 size with block-aligned EOF" \
   env REGISTRY_LAYERS=signed-base256 EXPECTED_PLATFORMS=linux/amd64,linux/arm64 CURL="$registry" \
