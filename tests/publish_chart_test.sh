@@ -335,33 +335,39 @@ fixture_blob() {
   printf '%s' "$1" > "$tmp/blobs/$digest"
   printf '%s' "$digest"
 }
-fixture_gzip_layer() {
-  printf '%s' "$1" | gzip -cn > "$tmp/layer.gz" || exit 1
-  hash=$(shasum -a 256 < "$tmp/layer.gz") || exit 1
+store_blob() {
+  hash=$(shasum -a 256 < "$1") || exit 1
   digest=sha256:${hash%% *}
-  mv "$tmp/layer.gz" "$tmp/blobs/$digest" || exit 1
+  mv "$1" "$tmp/blobs/$digest" || exit 1
   printf '%s' "$digest"
 }
-amd_bytes='amd64 layer bytes'
-arm_bytes='arm64 layer bytes'
-amd_diff_id=$(fixture_blob "$amd_bytes")
-arm_diff_id=$(fixture_blob "$arm_bytes")
-amd_layer=$(fixture_gzip_layer "$amd_bytes") || exit 1
-arm_layer=$(fixture_gzip_layer "$arm_bytes") || exit 1
+fixture_gzip_layer() {
+  gzip -cn < "$tmp/blobs/$1" > "$tmp/layer.gz" || exit 1
+  store_blob "$tmp/layer.gz"
+}
+mkdir "$tmp/layer-files" || exit 1
+for arch in amd64 arm64; do
+  printf '%s layer bytes' "$arch" > "$tmp/layer-files/$arch"
+  tar -cf - -C "$tmp/layer-files" "$arch" > "$tmp/$arch.tar" || exit 1
+done
+amd_diff_id=$(store_blob "$tmp/amd64.tar") || exit 1
+arm_diff_id=$(store_blob "$tmp/arm64.tar") || exit 1
+amd_layer=$(fixture_gzip_layer "$amd_diff_id") || exit 1
+arm_layer=$(fixture_gzip_layer "$arm_diff_id") || exit 1
+plaintext_diff_id=$(fixture_blob 'not a tar archive')
+plaintext_layer=$(fixture_gzip_layer "$plaintext_diff_id") || exit 1
 zstd_layer=
 if command -v zstd >/dev/null 2>&1; then
   zstd -qc < "$tmp/blobs/$amd_diff_id" > "$tmp/layer.zst" || exit 1
-  hash=$(shasum -a 256 < "$tmp/layer.zst") || exit 1
-  zstd_layer=sha256:${hash%% *}
-  mv "$tmp/layer.zst" "$tmp/blobs/$zstd_layer" || exit 1
+  zstd_layer=$(store_blob "$tmp/layer.zst") || exit 1
 fi
 # Drop the gzip footer while retaining the bytes that produce the expected DiffID.
 gzip_size=$(wc -c < "$tmp/blobs/$amd_layer")
 head -c "$((gzip_size - 8))" "$tmp/blobs/$amd_layer" > "$tmp/truncated.gz" || exit 1
-hash=$(shasum -a 256 < "$tmp/truncated.gz") || exit 1
-truncated_layer=sha256:${hash%% *}
-mv "$tmp/truncated.gz" "$tmp/blobs/$truncated_layer" || exit 1
-empty_layer=$(fixture_blob '')
+truncated_layer=$(store_blob "$tmp/truncated.gz") || exit 1
+dd if=/dev/zero of="$tmp/empty.tar" bs=1024 count=1 2>/dev/null || exit 1
+empty_layer=$(store_blob "$tmp/empty.tar") || exit 1
+zero_layer=$(fixture_blob '')
 fixture_config() {
   fixture_blob "{\"os\":\"linux\",\"architecture\":\"$1\",\"rootfs\":{\"type\":\"${3:-layers}\",\"diff_ids\":[$2]}}"
 }
@@ -370,6 +376,8 @@ arm_config=$(fixture_config arm64 "\"$arm_diff_id\"")
 shared_arm_config=$(fixture_config arm64 "\"$amd_diff_id\"")
 empty_amd_config=$(fixture_config amd64 "\"$empty_layer\"")
 empty_arm_config=$(fixture_config arm64 "\"$empty_layer\"")
+plaintext_config=$(fixture_config amd64 "\"$plaintext_diff_id\"")
+zero_config=$(fixture_config amd64 "\"$zero_layer\"")
 duplicate_config=$(fixture_config amd64 "\"$amd_diff_id\",\"$amd_diff_id\"")
 ordered_config=$(fixture_config amd64 "\"$amd_diff_id\",\"$arm_diff_id\"")
 swapped_config=$(fixture_config amd64 "\"$arm_diff_id\",\"$amd_diff_id\"")
@@ -385,6 +393,9 @@ wrong_diffid_config=$(fixture_config amd64 "\"$amd_layer\"")
   printf 'truncated_layer=%s\namd_diff_id=%s\nzstd_layer=%s\n' "$truncated_layer" "$amd_diff_id" "$zstd_layer"
   printf 'shared_arm_config=%s\nempty_amd_config=%s\nempty_arm_config=%s\n' \
     "$shared_arm_config" "$empty_amd_config" "$empty_arm_config"
+  printf 'plaintext_layer=%s\nplaintext_diff_id=%s\nplaintext_config=%s\n' \
+    "$plaintext_layer" "$plaintext_diff_id" "$plaintext_config"
+  printf 'zero_layer=%s\nzero_config=%s\n' "$zero_layer" "$zero_config"
 } > "$tmp/blob-digests"
 registry=$tmp/registry
 cat > "$registry" <<'REGISTRY'
@@ -414,7 +425,7 @@ blob_size() {
   wc -c < "$fixtures/blobs/$1"
 }
 manifest() {
-  layer_digest=$1 config_digest=$2
+  layer_digest=$1 config_digest=$2 manifest_media_type=$3
   config_size=$(blob_size "$config_digest")
   layer_size=$(blob_size "$layer_digest")
   config_size=$((config_size + ${CONFIG_SIZE_DELTA:-0}))
@@ -437,7 +448,8 @@ manifest() {
       layers="[$(descriptor "$layer_digest" "$layer_size")]" ;;
     *) layers="[$(descriptor "$layer_digest" "$layer_size" "${LAYER_MEDIA_TYPE:-}")]" ;;
   esac
-  printf '{"schemaVersion":2,"config":%s,"layers":%s}\n' "$(descriptor "$config_digest" "$config_size")" "$layers"
+  printf '{"schemaVersion":2,"mediaType":"%s","config":%s,"layers":%s}\n' \
+    "$manifest_media_type" "$(descriptor "$config_digest" "$config_size")" "$layers"
 }
 manifest_digest() {
   hash=$(printf '%s\n' "$1" | shasum -a 256) || return 7
@@ -446,8 +458,8 @@ manifest_digest() {
 child_descriptor() {
   child_size=$(printf '%s\n' "$1" | wc -c)
   child_size=$((child_size + ${CHILD_SIZE_DELTA:-0}))
-  printf '{"mediaType":"application/vnd.oci.image.manifest.v1+json","digest":"%s","size":%s,"platform":{"os":"linux","architecture":"%s"}}' \
-    "$2" "$child_size" "$3"
+  printf '{"mediaType":"%s","digest":"%s","size":%s,"platform":{"os":"linux","architecture":"%s"}}' \
+    "$4" "$2" "$child_size" "$3"
 }
 case "$url" in
   https://auth.docker.io/*) printf '%s\n' '{"token":"test-token"}' ;;
@@ -455,11 +467,17 @@ case "$url" in
     [ "$method" = GET ] && [ -n "$out" ] && [ "$out" != /dev/null ] || exit 7
     amd_manifest_config=$amd_config
     amd_manifest_layer=$amd_layer
+    amd_manifest_type=application/vnd.oci.image.manifest.v1+json
+    arm_manifest_type=$amd_manifest_type
+
     case "${REGISTRY_LAYERS:-}" in
       duplicate) amd_manifest_config=$duplicate_config ;;
       ordered) amd_manifest_config=$ordered_config ;;
       swapped) amd_manifest_config=$swapped_config ;;
       empty-blob) amd_manifest_config=$empty_amd_config ;;
+      plaintext-gzip) amd_manifest_layer=$plaintext_layer; amd_manifest_config=$plaintext_config ;;
+      plaintext-tar) amd_manifest_layer=$plaintext_diff_id; amd_manifest_config=$plaintext_config ;;
+      zero-tar) amd_manifest_layer=$zero_layer; amd_manifest_config=$zero_config ;;
       truncated-gzip) amd_manifest_layer=$truncated_layer ;;
       uncompressed) amd_manifest_layer=$amd_diff_id ;;
       zstd) amd_manifest_layer=$zstd_layer ;;
@@ -469,19 +487,23 @@ case "$url" in
       unsupported-rootfs) amd_manifest_config=$unsupported_rootfs_config ;;
       wrong-diffid) amd_manifest_config=$wrong_diffid_config ;;
     esac
-    amd_manifest=$(manifest "$amd_manifest_layer" "$amd_manifest_config") || exit 7
+    amd_manifest=$(manifest "$amd_manifest_layer" "$amd_manifest_config" "$amd_manifest_type") || exit 7
     arm_manifest_config=$arm_config
     [ "${REGISTRY_LAYERS:-}" != empty-blob ] || arm_manifest_config=$empty_arm_config
     [ "${REGISTRY_INDEX:-}" != wrong-arm-config ] || arm_manifest_config=$amd_config
     arm_manifest_layer=$arm_layer
     case "${REGISTRY_INDEX:-}" in
-      shared-layer|conflicting-shared-layer|shared-wrong-diffid)
+      shared-layer|shared-docker-layer|conflicting-shared-layer|shared-wrong-diffid)
         arm_manifest_layer=$amd_layer
         arm_manifest_config=$shared_arm_config
         [ "$REGISTRY_INDEX" != shared-wrong-diffid ] || arm_manifest_config=$arm_config ;;
     esac
     [ "${REGISTRY_INDEX:-}" != conflicting-shared-layer ] || LAYER_SIZE_DELTA=1
-    arm_manifest=$(manifest "$arm_manifest_layer" "$arm_manifest_config") || exit 7
+    if [ "${REGISTRY_INDEX:-}" = shared-docker-layer ]; then
+      arm_manifest_type=application/vnd.docker.distribution.manifest.v2+json
+      LAYER_MEDIA_TYPE=application/vnd.docker.image.rootfs.diff.tar.gzip
+    fi
+    arm_manifest=$(manifest "$arm_manifest_layer" "$arm_manifest_config" "$arm_manifest_type") || exit 7
     amd_digest=$(manifest_digest "$amd_manifest") || exit 7
     arm_digest=$(manifest_digest "$arm_manifest") || exit 7
     case "$url" in
@@ -502,10 +524,10 @@ case "$url" in
         case "${REGISTRY_INDEX:-${url##*/}}" in
           single) printf '%s\n' "$amd_manifest" > "$out"; printf '200'; exit 0 ;;
         esac
-        amd=$(child_descriptor "$amd_manifest" "$amd_digest" amd64)
-        arm=$(child_descriptor "$arm_manifest" "$arm_digest" arm64)
+        amd=$(child_descriptor "$amd_manifest" "$amd_digest" amd64 "$amd_manifest_type")
+        arm=$(child_descriptor "$arm_manifest" "$arm_digest" arm64 "$arm_manifest_type")
         case "${REGISTRY_INDEX:-${url##*/}}" in
-          both|missing-child|wrong-arm-config|wrong-child-digest|invalid-rootfs|unsupported-rootfs|wrong-diffid|shared-layer|conflicting-shared-layer|shared-wrong-diffid) manifests="$amd,$arm" ;;
+          both|missing-child|wrong-arm-config|wrong-child-digest|invalid-rootfs|unsupported-rootfs|wrong-diffid|shared-layer|shared-docker-layer|conflicting-shared-layer|shared-wrong-diffid) manifests="$amd,$arm" ;;
           arm64) manifests=$arm ;;
           *) manifests=$amd ;;
         esac
@@ -551,7 +573,7 @@ verify_registry() {
 }
 t "image verifier accepts both expected platforms" verify_registry linux/amd64,linux/arm64 both
 out=$(REGISTRY_LAYERS=empty-blob verify_registry linux/amd64,linux/arm64 both 2>&1); rc=$?
-t "image verifier accepts an empty layer with the correct digest" test "$rc" -eq 0
+t "image verifier accepts an empty tar archive with the correct digest" test "$rc" -eq 0
 blob_url=https://registry-1.docker.io/v2/getbusbar/busbar/blobs/$arm_layer
 t "corrupt layer fixture serves HEAD 200" test "$(CORRUPT_BLOB=$arm_layer "$registry" --disable --location --head -o /dev/null -w '%{http_code}' "$blob_url")" = 200
 t "corrupt layer fixture serves range GET 206" test "$(CORRUPT_BLOB=$arm_layer "$registry" --disable --location --range 0-0 -o /dev/null -w '%{http_code}' "$blob_url")" = 206
@@ -599,6 +621,14 @@ t "image verifier rejects a stored digest used as the DiffID of a gzip layer" \
   expect_registry_failure 200/diffid-mismatch REGISTRY_INDEX=wrong-diffid
 t "image verifier rejects a truncated gzip stream with the expected compressed digest and size" \
   expect_registry_failure 200/blob-invalid REGISTRY_INDEX=both REGISTRY_LAYERS=truncated-gzip
+t "image verifier rejects gzip plaintext with matching descriptors and DiffID" \
+  expect_registry_failure 200/blob-invalid REGISTRY_INDEX=both REGISTRY_LAYERS=plaintext-gzip
+t "image verifier rejects uncompressed plaintext with matching descriptors and DiffID" \
+  expect_registry_failure 200/blob-invalid REGISTRY_INDEX=both REGISTRY_LAYERS=plaintext-tar \
+    LAYER_MEDIA_TYPE=application/vnd.oci.image.layer.v1.tar
+t "image verifier rejects a zero-byte stream declared as tar" \
+  expect_registry_failure 200/blob-invalid REGISTRY_INDEX=both REGISTRY_LAYERS=zero-tar \
+    LAYER_MEDIA_TYPE=application/vnd.oci.image.layer.v1.tar
 t "image verifier accepts Docker gzip layers" \
   env LAYER_MEDIA_TYPE=application/vnd.docker.image.rootfs.diff.tar.gzip \
     EXPECTED_PLATFORMS=linux/amd64,linux/arm64 CURL="$registry" \
@@ -633,6 +663,12 @@ t "image verifier accepts a layer shared across both architectures" \
     CURL="$registry" "$root/scripts/ci/verify-image.sh" getbusbar/busbar fixture 1 0
 t "image verifier downloads a shared layer only once" \
   test "$(grep -Fc "$amd_layer" "$tmp/shared-requests")" -eq 1
+t "image verifier accepts a shared gzip layer across OCI and Docker manifests" \
+  env BLOB_REQUESTS="$tmp/shared-docker-requests" REGISTRY_INDEX=shared-docker-layer \
+    EXPECTED_PLATFORMS=linux/amd64,linux/arm64 CURL="$registry" \
+    "$root/scripts/ci/verify-image.sh" getbusbar/busbar fixture 1 0
+t "image verifier downloads the shared OCI and Docker layer only once" \
+  test "$(grep -Fc "$amd_layer" "$tmp/shared-docker-requests")" -eq 1
 t "image verifier rejects a conflicting size across architectures" \
   expect_registry_failure 200/blob-invalid REGISTRY_INDEX=conflicting-shared-layer BLOB_REQUESTS="$tmp/conflict-requests"
 t "image verifier rejects a conflicting size before requesting the layer again" \
@@ -697,6 +733,13 @@ if [ "${1:-}" != --without-helm ] && command -v helm >/dev/null 2>&1; then
   t "e2e refuses publish when the config declares too few diff IDs" test "$rc" -ne 0
   t "e2e reports the invalid rootfs" has "$tmp/publish.log" "HTTP 200/config-invalid"
   t "e2e invalid rootfs prevents chart repository requests" test ! -e "$tmp/store/.requests"
+
+  out=$(publish VERIFY_IMAGE_BIN= REGISTRY="$registry" REGISTRY_INDEX=both \
+    REGISTRY_LAYERS=plaintext-gzip PATH="$tmp/no-wait:$PATH"); rc=$?
+  printf '%s\n' "$out" > "$tmp/publish.log"
+  t "e2e refuses publish for gzip plaintext with matching descriptors and DiffID" test "$rc" -ne 0
+  t "e2e reports the invalid layer archive" has "$tmp/publish.log" "HTTP 200/blob-invalid"
+  t "e2e invalid layer archive prevents chart repository requests" test ! -e "$tmp/store/.requests"
 
   for mode in unsupported-rootfs wrong-diffid; do
     case "$mode" in

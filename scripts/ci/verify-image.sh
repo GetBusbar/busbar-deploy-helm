@@ -40,29 +40,46 @@ matches_file_descriptor() {
     [ "sha256:${sum%% *}" = "$digest" ] && [ "${count//[[:space:]]/}" = "$size" ]
 }
 
-# Stream the stored bytes once. Compressed layers also feed the DiffID hash.
-verify_layer() {
-  local url="$1" work="$2" digest="$3" size="$4" media_type="$5"
-  local count_pid diff_pid= count sum decompressor= invalid=0
-  local -a fifos=("$work/layer.fifo")
-  case "$media_type" in
-    application/vnd.oci.image.layer.v1.tar|application/vnd.docker.image.rootfs.diff.tar) ;;
+layer_format() {
+  case "$1" in
+    application/vnd.oci.image.layer.v1.tar|application/vnd.docker.image.rootfs.diff.tar)
+      printf '%s' tar ;;
     application/vnd.oci.image.layer.v1.tar+gzip|application/vnd.docker.image.rootfs.diff.tar.gzip)
-      decompressor=gzip ;;
+      printf '%s' tar+gzip ;;
     application/vnd.oci.image.layer.v1.tar+zstd)
-      decompressor=zstd ;;
+      printf '%s' tar+zstd ;;
     *)
-      printf '%s' '200/unsupported-layer-media-type'
       return 1 ;;
   esac
+}
+
+# Stream the stored bytes once, checking the archive and DiffID on the uncompressed bytes.
+verify_layer() {
+  local url="$1" work="$2" digest="$3" size="$4" format="$5"
+  local count_pid tar_pid diff_pid= count sum decompressor= invalid=0
+  local -a fifos=("$work/layer.fifo" "$work/tar.fifo")
+  local empty_sha256=e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855
+  case "$format" in
+    tar+gzip) decompressor=gzip ;;
+    tar+zstd) decompressor=zstd ;;
+  esac
+  if [ -n "$decompressor" ] && ! command -v "$decompressor" >/dev/null; then
+    printf '%s' '200/unsupported-layer-compression'
+    return 1
+  fi
+
+  (
+    tar_status=0
+    tar -tf - >/dev/null 2>&1 || tar_status=$?
+    # tar can exit before EOF, whether it encounters corruption or an end-of-archive marker.
+    cat >/dev/null
+    exit "$tar_status"
+  ) < "$work/tar.fifo" &
+  tar_pid=$!
   if [ -n "$decompressor" ]; then
-    if ! command -v "$decompressor" >/dev/null; then
-      printf '%s' '200/unsupported-layer-compression'
-      return 1
-    fi
-    fifos+=("$work/diffid.fifo")
+    fifos=("$work/layer.fifo" "$work/diffid.fifo")
     (
-      if ! "$decompressor" -dc | shasum -a 256 > "$work/layer.diffid"; then
+      if ! "$decompressor" -dc | tee "$work/tar.fifo" | shasum -a 256 > "$work/layer.diffid"; then
         # Drain the FIFO so invalid compressed bytes do not interrupt the transfer.
         cat >/dev/null
         exit 1
@@ -75,14 +92,15 @@ verify_layer() {
   if ! request --fail --location --max-time 120 -H "@$work/auth" "$url/blobs/$digest" \
     | tee "${fifos[@]}" | shasum -a 256 > "$work/layer.sha256"; then
     # If tee failed before opening a FIFO, its reader may still be waiting.
-    kill "$count_pid" ${diff_pid:+"$diff_pid"} 2>/dev/null || :
-    wait "$count_pid" 2>/dev/null || :
+    kill "$count_pid" "$tar_pid" ${diff_pid:+"$diff_pid"} 2>/dev/null || :
+    wait "$count_pid" "$tar_pid" 2>/dev/null || :
     if [ -n "$diff_pid" ]; then wait "$diff_pid" 2>/dev/null || :; fi
     printf '%s' '200/blob-missing'
     return 1
   fi
   wait "$count_pid" || invalid=1
   if [ -n "$diff_pid" ]; then wait "$diff_pid" || invalid=1; fi
+  wait "$tar_pid" || invalid=1
   if [ "$invalid" = 1 ] || ! read -r count < "$work/layer.size" ||
     ! read -r sum _ < "$work/layer.sha256" ||
     [ "sha256:$sum" != "$digest" ] || [ "$count" != "$size" ]; then
@@ -93,6 +111,11 @@ verify_layer() {
     printf '%s' '200/blob-invalid'
     return 1
   fi
+  # BSD tar accepts EOF alone. An empty tar archive still has end-of-archive blocks.
+  if [ "$sum" = "$empty_sha256" ]; then
+    printf '%s' '200/blob-invalid'
+    return 1
+  fi
   printf 'sha256:%s' "$sum"
 }
 
@@ -100,7 +123,7 @@ verify_layer() {
 verify_manifest_blobs() {
   local manifest="$1" url="$2" work="$3" expected="$4"
   local blobs layer_count config_digest config_size digest size status verified_size
-  local layers media_type expected_diff_id cached actual_diff_id
+  local layers media_type format expected_diff_id cached actual_diff_id
   if ! blobs=$(jq -er '
     def digest_ok: type == "string" and length == 71 and test("^sha256:[a-f0-9]{64}$");
     def size_ok: type == "number" and . == floor and . >= 0;
@@ -170,6 +193,10 @@ verify_manifest_blobs() {
       return 1
     fi
     while IFS=$'\t' read -r digest size media_type expected_diff_id; do
+      if ! format=$(layer_format "$media_type"); then
+        printf '%s' '200/unsupported-layer-media-type'
+        return 1
+      fi
       verified_size=$(awk -v digest="$digest" '$1 == digest { print $2; exit }' "$work/verified_blobs") || return 1
       if [ -n "$verified_size" ] && [ "$verified_size" != "$size" ]; then
         printf '%s' '200/blob-invalid'
@@ -177,12 +204,12 @@ verify_manifest_blobs() {
       fi
       cached=$(awk -v digest="$digest" '$1 == digest && NF == 4 { print $3, $4; exit }' "$work/verified_blobs") || return 1
       if [ -n "$cached" ]; then
-        if [ "${cached%% *}" != "$media_type" ]; then
+        if [ "${cached%% *}" != "$format" ]; then
           printf '%s' '200/blob-invalid'
           return 1
         fi
         actual_diff_id=${cached#* }
-      elif ! actual_diff_id=$(verify_layer "$url" "$work" "$digest" "$size" "$media_type"); then
+      elif ! actual_diff_id=$(verify_layer "$url" "$work" "$digest" "$size" "$format"); then
         printf '%s' "$actual_diff_id"
         return 1
       fi
@@ -191,7 +218,7 @@ verify_manifest_blobs() {
         return 1
       fi
       if [ -z "$cached" ]; then
-        printf '%s\t%s\t%s\t%s\n' "$digest" "$size" "$media_type" "$actual_diff_id" >> "$work/verified_blobs" || return 1
+        printf '%s\t%s\t%s\t%s\n' "$digest" "$size" "$format" "$actual_diff_id" >> "$work/verified_blobs" || return 1
       fi
     done <<< "$layers"
   } <<< "$blobs"
@@ -206,7 +233,7 @@ manifest_status() (
     | jq -er '.token | strings | select(test("^[A-Za-z0-9._~+/=-]+$"))')" || return 1
   work="$(mktemp -d)" || return 1
   trap 'rm -rf "$work"' EXIT
-  mkfifo "$work/layer.fifo" "$work/diffid.fifo" || return 1
+  mkfifo "$work/layer.fifo" "$work/diffid.fifo" "$work/tar.fifo" || return 1
   # Share verified descriptors across child manifests for this attempt.
   : > "$work/verified_blobs" || return 1
   printf 'Authorization: Bearer %s\n' "$token" > "$work/auth" || return 1
