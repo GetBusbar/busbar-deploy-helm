@@ -19,9 +19,18 @@
 - **Governance StatefulSet upgrades no longer fail on every chart release.** The
   `volumeClaimTemplates` carried the chart-version and appVersion labels, and that field is
   immutable, so `helm upgrade` to any newer chart was rejected. They now carry only the stable
-  selector labels. One-time step for existing governance installs (the PVC and its data are
-  kept, and the new StatefulSet re-adopts them and rolls the pod):
-  `kubectl -n <namespace> delete statefulset <release-fullname> --cascade=orphan`, then `helm upgrade`.
+  selector labels. For the one-time migration from before 0.4.0, confirm the PVC
+  retention policy is `Retain` and keep the StatefulSet and claim template names.
+  Run `kubectl -n <namespace> delete statefulset <release-fullname> --cascade=foreground`
+  or pause with `governance.workloadPaused=true` if the outgoing chart supports it.
+  Wait for the pod to terminate and confirm the PVC remains. Run the required
+  `scripts/handoff-preflight.sh <namespace> <release-name>`, then run `helm upgrade`
+  with governance enabled and unpaused. The replacement mounts the existing PVC
+  after the old writer exits.
+- **Cross-mode reversions require a quiescence preflight.** Run
+  `scripts/handoff-preflight.sh <namespace> <release-name>` after removing the old
+  workload and before Helm changes release state. Direct cross-mode `helm rollback`
+  without a successful preflight is unsupported.
 - The governance StatefulSet name is capped at 52 characters, so the controller's
   `controller-revision-hash` pod label fits in 63. Longer names previously rendered but never
   created a pod.

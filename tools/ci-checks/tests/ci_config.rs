@@ -231,15 +231,37 @@ fn real_install_proof_remains() {
     ] {
         assert!(body.contains(command), "{command}");
     }
-    let timeout_minutes: u64 = body
+    let ct = repo_file("ct.yaml");
+    let timeout_seconds = |duration: &str| -> u64 {
+        let duration = duration.trim_end_matches(';');
+        let (value, multiplier) = match duration.strip_suffix('m') {
+            Some(minutes) => (minutes, 60),
+            None => (
+                duration
+                    .strip_suffix('s')
+                    .expect("timeout in minutes or seconds"),
+                1,
+            ),
+        };
+        value.parse::<u64>().expect("numeric timeout") * multiplier
+    };
+    let install_timeout = body
         .lines()
         .find(|line| line.contains("helm install "))
         .and_then(|line| line.split_once("--wait --timeout "))
         .and_then(|(_, tail)| tail.split_whitespace().next())
-        .and_then(|duration| duration.trim_end_matches(';').strip_suffix('m'))
-        .expect("install timeout in minutes")
-        .parse()
-        .expect("numeric install timeout");
+        .map(timeout_seconds)
+        .expect("install timeout");
+    let ct_timeout = ct
+        .lines()
+        .find_map(|line| line.strip_prefix("helm-extra-args:"))
+        .and_then(|args| {
+            args.split_whitespace()
+                .skip_while(|arg| *arg != "--timeout")
+                .nth(1)
+        })
+        .map(timeout_seconds)
+        .expect("chart-testing timeout");
     let values = repo_file("charts/busbar/values.yaml");
     let startup_probe = values
         .split_once("\nstartupProbe:\n")
@@ -259,11 +281,16 @@ fn real_install_proof_remains() {
     };
     let budget =
         200 + 105 * probe_value("conditionalRecordsPlanes") + probe_value("extraBudgetSeconds");
-    let probe_window = budget.div_ceil(probe_value("periodSeconds")) * probe_value("periodSeconds");
-    let timeout_seconds = timeout_minutes * 60;
+    let period = probe_value("periodSeconds");
+    let probe_window = (budget.div_ceil(period) + 1) * period;
     assert!(
-        timeout_seconds >= 1020 && timeout_seconds > probe_window,
-        "install timeout {timeout_seconds}s must be at least 1020s and exceed the startup probe window of {probe_window}s"
+        install_timeout >= 1020 && install_timeout > probe_window,
+        "install timeout {install_timeout}s must be at least 1020s and exceed the startup probe window of {probe_window}s"
+    );
+    assert!(ct_timeout >= probe_window, "chart-testing timeout {ct_timeout}s must cover the startup probe window of {probe_window}s");
+    assert_eq!(
+        ct_timeout, install_timeout,
+        "chart-testing and install timeouts must match"
     );
 }
 
@@ -276,7 +303,7 @@ fn protected_chart_publish_runs_the_publisher() {
 
 #[cfg(unix)]
 #[test]
-fn failed_helm_health_check_fails_the_install_harness() {
+fn install_harness_reports_test_and_cleanup_failures() {
     use std::process::Command;
 
     let dir = std::env::temp_dir().join(format!("chart-install-test-{}", std::process::id()));
@@ -289,7 +316,8 @@ fn failed_helm_health_check_fails_the_install_harness() {
 mkdir "$chart_tools"
 fetch_verified() { cp "$FIXTURE_DIR/command" "$3"; }
 cp "$FIXTURE_DIR/command" "$chart_tools/helm"
-chmod +x "$chart_tools/helm"
+cp "$FIXTURE_DIR/command" "$chart_tools/sleep"
+chmod +x "$chart_tools/helm" "$chart_tools/sleep"
 "#,
     )
     .unwrap();
@@ -298,31 +326,70 @@ chmod +x "$chart_tools/helm"
         r#"#!/bin/sh
 command=${0##*/}
 printf '%s %s\n' "$command" "$*" >> "$FIXTURE_DIR/calls"
-if [ "$command" = helm ] && [ "$1" = test ]; then
+if [ "$command" = helm ] && [ "$1" = test ] && [ "$FAIL_HELM" = yes ]; then
   exit 7
+fi
+if [ "$command" = kind ] && [ "$1" = delete ]; then
+  attempts=$(grep -c '^kind delete ' "$FIXTURE_DIR/calls")
+  if [ "$attempts" -le "$FAIL_DELETIONS" ]; then
+    echo "stub kind deletion failure" >&2
+    exit 9
+  fi
 fi
 exit 0
 "#,
     )
     .unwrap();
 
-    let output = Command::new("sh")
-        .arg(harness)
-        .env("FIXTURE_DIR", &dir)
-        .env("CI_JOB_ID", "fixture")
-        .output()
-        .unwrap();
-    let calls = fs::read_to_string(dir.join("calls")).unwrap();
-    fs::remove_dir_all(dir).unwrap();
-    assert_eq!(output.status.code(), Some(1), "{output:?}");
-    for expected in [
-        "helm test t-default --timeout 3m",
-        "kubectl logs t-default-busbar-test-connection",
-        "kind delete cluster --name chart-install-fixture",
+    for (fail_helm, fail_deletions, status, attempts) in [
+        ("yes", "0", 7, 1),
+        ("no", "1", 0, 2),
+        ("no", "3", 1, 3),
+        ("yes", "3", 7, 3),
     ] {
-        assert!(calls.contains(expected), "{calls}");
+        fs::write(dir.join("calls"), "").unwrap();
+        let output = Command::new("sh")
+            .arg(&harness)
+            .env("FIXTURE_DIR", &dir)
+            .env("CI_JOB_ID", "fixture")
+            .env("FAIL_HELM", fail_helm)
+            .env("FAIL_DELETIONS", fail_deletions)
+            .output()
+            .unwrap();
+        let calls = fs::read_to_string(dir.join("calls")).unwrap();
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert_eq!(output.status.code(), Some(status), "{output:?}");
+        assert_eq!(
+            calls
+                .matches("kind delete cluster --name chart-install-fixture")
+                .count(),
+            attempts,
+            "{calls}"
+        );
+        assert_eq!(calls.matches("sleep 2\n").count(), attempts - 1, "{calls}");
+        assert!(!dir.join("bin").exists(), "tool directory remained");
+        if attempts == 3 {
+            assert!(
+                stderr.contains("failed to delete kind cluster chart-install-fixture")
+                    && stderr.contains("stub kind deletion failure"),
+                "{stderr}"
+            );
+        }
+        assert!(
+            calls.contains("helm test t-default --timeout 3m"),
+            "{calls}"
+        );
+        if fail_helm == "yes" {
+            assert!(
+                calls.contains("kubectl logs t-default-busbar-test-connection"),
+                "{calls}"
+            );
+            assert!(!calls.contains("helm uninstall"), "{calls}");
+        } else {
+            assert!(calls.contains("helm uninstall t-mutable --wait"), "{calls}");
+        }
     }
-    assert!(!calls.contains("helm uninstall"), "{calls}");
+    fs::remove_dir_all(dir).unwrap();
 }
 
 #[test]

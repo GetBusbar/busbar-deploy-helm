@@ -10,18 +10,38 @@ fetch_verified https://dl.k8s.io/release/v1.34.1/bin/linux/arm64/kubectl \
 chmod +x "$chart_tools/kind" "$chart_tools/kubectl"
 export PATH="$chart_tools:$PATH"
 cluster="chart-install-$CI_JOB_ID"
-cleanup() { kind delete cluster --name "$cluster" >/dev/null 2>&1 || true; rm -r "$chart_tools"; }
+cleanup() {
+  status=$?
+  attempt=1
+  until delete_output=$(kind delete cluster --name "$cluster" 2>&1); do
+    if [ "$attempt" -eq 3 ]; then
+      printf 'chart-install: failed to delete kind cluster %s after %s attempts\n%s\n' \
+        "$cluster" "$attempt" "$delete_output" >&2
+      [ "$status" -ne 0 ] || status=1
+      break
+    fi
+    attempt=$((attempt + 1))
+    sleep 2
+  done
+  rm -rf "$chart_tools" || { [ "$status" -ne 0 ] || status=1; }
+  exit "$status"
+}
 trap cleanup EXIT
 kind create cluster --name "$cluster" --wait 180s
 for fixture in default governance mutable; do
   release="t-$fixture"
   echo "== install $fixture"
-  if ! helm install "$release" charts/busbar -f "charts/busbar/ci/$fixture-values.yaml" --wait --timeout 18m; then
+  helm install "$release" charts/busbar -f "charts/busbar/ci/$fixture-values.yaml" --wait --timeout 18m || {
+    status=$?
     kubectl get pods -o wide || true
     kubectl describe pods || true
     kubectl logs -l "app.kubernetes.io/instance=$release" --tail=100 --all-containers || true
-    exit 1
-  fi
-  helm test "$release" --timeout 3m || { kubectl logs "$release-busbar-test-connection" || true; exit 1; }
+    exit "$status"
+  }
+  helm test "$release" --timeout 3m || {
+    status=$?
+    kubectl logs "$release-busbar-test-connection" || true
+    exit "$status"
+  }
   helm uninstall "$release" --wait
 done
