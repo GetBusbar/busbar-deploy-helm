@@ -292,7 +292,8 @@ fn bump(target: &Path, candidate: &str) {
     };
 
     if parse_semver(candidate) <= parse_semver(&current_app_version) {
-        println!(
+        let _ = writeln!(
+            std::io::stdout(),
             "appVersion {current_app_version} already >= candidate {candidate} \
              (chart is ahead of the latest tagged release) - no-op"
         );

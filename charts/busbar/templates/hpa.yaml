@@ -1,4 +1,9 @@
 {{- if and .Values.autoscaling.enabled (not .Values.governance.enabled) (not .Values.governance.workloadPaused) -}}
+{{- $min := int (default 1 .Values.autoscaling.minReplicas) -}}
+{{- $max := int .Values.autoscaling.maxReplicas -}}
+{{- if gt $min $max -}}
+{{- fail (printf "autoscaling.minReplicas (%d) must not exceed autoscaling.maxReplicas (%d)" $min $max) -}}
+{{- end -}}
 {{- $resources := .Values.resources | default dict -}}
 {{- $requests := (get $resources "requests") | default dict -}}
 {{- $limits := (get $resources "limits") | default dict -}}
@@ -26,8 +31,8 @@ spec:
     apiVersion: apps/v1
     kind: Deployment
     name: {{ $fullName | quote }}
-  minReplicas: {{ .Values.autoscaling.minReplicas }}
-  maxReplicas: {{ .Values.autoscaling.maxReplicas }}
+  minReplicas: {{ $min }}
+  maxReplicas: {{ $max }}
   metrics:
     - type: Resource
       resource:

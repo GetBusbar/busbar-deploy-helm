@@ -12,7 +12,7 @@
 # tags/search index, which can lag hours behind a real push.
 #
 # Usage:   verify-image.sh <repository> <tag> [attempts] [sleep-seconds]
-# EXPECTED_PLATFORMS is a comma-separated OS/architecture list (default linux/amd64,linux/arm64).
+# EXPECTED_PLATFORMS is a comma-separated OS/architecture[/variant] list (default linux/amd64,linux/arm64).
 # Layer transfers use VERIFY_IMAGE_BLOB_SPEED_TIME (30 seconds), VERIFY_IMAGE_BLOB_SPEED_LIMIT
 # (1024 bytes/sec) and an optional VERIFY_IMAGE_BLOB_MAX_TIME (seconds).
 # Example: verify-image.sh getbusbar/busbar 1.6.0
@@ -34,13 +34,26 @@ for setting in VERIFY_IMAGE_BLOB_SPEED_TIME VERIFY_IMAGE_BLOB_SPEED_LIMIT VERIFY
   fi
 done
 platforms=${EXPECTED_PLATFORMS-linux/amd64,linux/arm64}
-if ! [[ "$platforms" =~ ^[a-z0-9]+/[a-z0-9]+(,[a-z0-9]+/[a-z0-9]+)*$ ]]; then
-  echo "FAIL: EXPECTED_PLATFORMS must list OS/architecture pairs" >&2
+if ! [[ "$platforms" =~ ^[a-z0-9]+/[a-z0-9]+(/[a-z0-9]+)?(,[a-z0-9]+/[a-z0-9]+(/[a-z0-9]+)?)*$ ]]; then
+  echo "FAIL: EXPECTED_PLATFORMS must list OS/architecture[/variant] entries" >&2
   exit 2
 fi
 command -v jq >/dev/null || { echo "FAIL: jq is required" >&2; exit 1; }
 command -v shasum >/dev/null || { echo "FAIL: shasum is required" >&2; exit 1; }
 command -v ruby >/dev/null || { echo "FAIL: ruby is required" >&2; exit 1; }
+
+# Index descriptors and image configs must both satisfy the requested platform.
+platform_filter='
+  def matches_platform($expected):
+    ($expected | split("/")) as [$os, $arch, $requested_variant]
+    | (if .variant == null then "" else .variant end) as $variant
+    | .os == $os and .architecture == $arch
+      and (if $requested_variant != null then $variant == $requested_variant
+           else $variant == ""
+             or ($os == "linux" and $arch == "amd64" and $variant == "v1")
+             or ($os == "linux" and $arch == "arm64" and $variant == "v8")
+           end);
+'
 
 request() {
   "${CURL:-curl}" --disable --connect-timeout 10 --max-time 30 -sS "$@"
@@ -293,9 +306,9 @@ verify_manifest_blobs() {
       printf '%s' '200/config-invalid'
       return 1
     fi
-    if ! jq -e --arg expected "$expected" '
-      "\(.os)/\(.architecture)" as $actual
-      | $expected | split(",") | all(. == $actual)
+    if ! jq -e --arg expected "$expected" "$platform_filter"'
+      . as $config | $expected | split(",")
+      | all(.[]; . as $platform | $config | matches_platform($platform))
     ' "$work/config" >/dev/null; then
       printf '%s' '200/platform-mismatch'
       return 1
@@ -361,17 +374,18 @@ manifest_status() (
     -H "@$work/auth" -H "Accept: ${ACCEPT}" "$url/manifests/$tag")" || return 1
   if [ "$status" = 200 ]; then
     if jq -e '.manifests | type == "array"' "$work/manifest" >/dev/null; then
-      if children=$(jq -er --arg expected "$platforms" '
+      if children=$(jq -er --arg expected "$platforms" "$platform_filter"'
         select(.schemaVersion == 2)
         | [.manifests[]
            | select(.mediaType == "application/vnd.oci.image.manifest.v1+json"
                     or .mediaType == "application/vnd.docker.distribution.manifest.v2+json")
            | select(.digest | strings | length == 71 and test("^sha256:[a-f0-9]{64}$"))
-           | {digest, size, platform: "\(.platform.os)/\(.platform.architecture)"}] as $actual
+          ] as $actual
         | [($expected | split(",") | unique[]) as $platform
-           | first($actual[] | select(.platform == $platform)) // null]
-        | select(all(.[]; . != null))
-        | .[] | [.platform, .digest, (.size | if type == "number" and . == floor and . >= 0
+           | (first($actual[] | select(.platform | matches_platform($platform))) // null)
+           | {expected: $platform, digest, size}]
+        | select(all(.[]; .digest != null))
+        | .[] | [.expected, .digest, (.size | if type == "number" and . == floor and . >= 0
                       then floor else error("invalid child manifest size") end)] | @tsv
       ' "$work/manifest"); then
         while IFS=$'\t' read -r platform digest size; do
@@ -436,7 +450,7 @@ verify() {
   return 1
 }
 
-if [ "${1:-}" = "--selftest" ]; then
+if [[ "${1:-}" == --selftest || "${1:-}" == --self-test ]]; then
   # A verifier nobody has watched go RED is not a verifier. Both directions, against the real
   # registry, before any caller trusts a verdict from this file.
   echo "== selftest: a tag that really exists must be accepted =="

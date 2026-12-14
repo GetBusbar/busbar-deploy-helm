@@ -151,6 +151,35 @@ fn lower_or_equal_candidate_is_a_noop() {
     }
 }
 
+#[cfg(target_os = "linux")]
+#[test]
+fn no_op_succeeds_when_stdout_cannot_be_written() {
+    let dir = std::env::temp_dir().join(format!("bump-chart-full-{}", std::process::id()));
+    fs::create_dir_all(&dir).expect("create temp dir");
+    let path = dir.join("Chart.yaml");
+    let before = "version: 0.3.0\nappVersion: \"1.6.0\"\n";
+    fs::write(&path, before).expect("write Chart.yaml");
+    let out = Command::new(env!("CARGO_BIN_EXE_bump-chart"))
+        .arg(&path)
+        .arg("1.6.0")
+        .stdout(
+            fs::OpenOptions::new()
+                .write(true)
+                .open("/dev/full")
+                .expect("open /dev/full"),
+        )
+        .output()
+        .expect("spawn bump-chart");
+    let after = fs::read_to_string(&path).expect("read Chart.yaml");
+    let _ = fs::remove_dir_all(&dir);
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert_eq!(after, before);
+}
+
 #[test]
 fn artifacthub_image_rewritten() {
     let before = "version: 0.3.1\nappVersion: \"1.6.0\"\nannotations:\n  artifacthub.io/images: |\n    - name: busbar\n      image: getbusbar/busbar:1.6.0\n";
