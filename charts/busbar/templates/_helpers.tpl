@@ -204,6 +204,32 @@ config the user actually needs instead of shipping a CrashLoopBackOff.
 {{- if and (not .Values.dataTLS.enabled) (not .Values.dataTLS.acceptPlaintext) (not (hasKey $userCfg "listen_insecure_transport")) -}}
 {{- fail "\n\nThe data listener binds 0.0.0.0 and busbar 1.6 refuses a non-loopback listener without TLS unless you accept the plaintext in writing (BUSBAR-3172). The chart does not accept it for you.\n\nFix one of:\n  --set dataTLS.enabled=true,dataTLS.existingSecret=<secret>   (serve TLS from busbar)\n  --set dataTLS.acceptPlaintext=true   (accept plaintext on the pod listener)\n" -}}
 {{- end -}}
+{{- with .Values.providersCatalog -}}
+{{- range $name, $entry := . -}}
+{{- if not (and (kindIs "map" $entry) (kindIs "string" (get $entry "protocol")) (ne (trim (get $entry "protocol")) "")) -}}
+{{- fail (printf "providersCatalog.%s must be a mapping with a non-empty `protocol` field (busbar rejects provider catalog entries without `protocol` at startup)" $name) -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+{{- include "busbar.validateStoreScale" . -}}
+{{- end }}
+
+{{/*
+Multi-replica store guard: the default in-memory store keeps keys, group usage and
+ledgers in process memory, so horizontal scaling requires a shared durable store.
+*/}}
+{{- define "busbar.validateStoreScale" -}}
+{{- if and (not .Values.existingConfigMap) (not .Values.governance.enabled) (not .Values.governance.workloadPaused) -}}
+{{- $userCfg := .Values.config | default dict -}}
+{{- $storeModule := "memory" -}}
+{{- if and (hasKey $userCfg "store") (kindIs "map" $userCfg.store) -}}
+{{- $storeModule = $userCfg.store.module | default "memory" -}}
+{{- end -}}
+{{- $multiReplica := or (and (not .Values.autoscaling.enabled) (gt (int .Values.replicaCount) 1)) (and .Values.autoscaling.enabled (gt (int .Values.autoscaling.maxReplicas) 1)) -}}
+{{- if and (eq $storeModule "memory") $multiReplica -}}
+{{- fail "\n\nThe in-memory store (`store.module: memory`, the default) cannot be combined with replicaCount > 1 or autoscaling.maxReplicas > 1: each pod keeps its own copy of keys, group usage and ledgers in process memory.\n\nFix one of:\n  configure a shared durable store plugin in `config.store` (with `config.plugins.enabled: true`)\n  keep `replicaCount: 1` and `autoscaling.enabled: false` (or `autoscaling.maxReplicas: 1`)\n" -}}
+{{- end -}}
 {{- end -}}
 {{- end }}
 

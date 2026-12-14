@@ -1,0 +1,50 @@
+suite: multi-replica store guard
+templates: [configmap.yaml]
+values: [../ci/default-values.yaml]
+tests:
+  - it: rejects replicaCount > 1 with the default in-memory store
+    set:
+      replicaCount: 2
+    asserts:
+      - failedTemplate:
+          errorPattern: 'shared durable store'
+  - it: rejects autoscaling.enabled=true with the default in-memory store
+    set:
+      autoscaling.enabled: true
+    asserts:
+      - failedTemplate:
+          errorPattern: 'shared durable store'
+  - it: rejects replicaCount > 1 with an explicit memory store
+    set:
+      replicaCount: 2
+      config.store:
+        module: memory
+    asserts:
+      - failedTemplate:
+          errorPattern: 'shared durable store'
+  - it: rejects a providersCatalog entry omitting protocol on configmap.yaml
+    set:
+      providersCatalog:
+        anthropic:
+          base_url: https://api.anthropic.com
+    asserts:
+      - failedTemplate:
+          errorPattern: 'providersCatalog\.anthropic.*protocol'
+  - it: allows replicaCount > 1 when a non-memory store is configured
+    set:
+      replicaCount: 2
+      config.store:
+        module: postgres
+    asserts:
+      - matchRegex:
+          path: data["config.yaml"]
+          pattern: 'module: postgres'
+  - it: allows autoscaling capped at maxReplicas=1 with the in-memory store
+    set:
+      autoscaling.enabled: true
+      autoscaling.minReplicas: 1
+      autoscaling.maxReplicas: 1
+    asserts:
+      - matchRegex:
+          path: data["config.yaml"]
+          pattern: 'module: memory'

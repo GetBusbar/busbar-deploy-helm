@@ -87,6 +87,7 @@ tests:
     set:
       providersCatalog:
         anthropic:
+          protocol: anthropic
           base_url: https://api.anthropic.com
     asserts:
       - notContains:
@@ -106,11 +107,24 @@ tests:
     set:
       providersCatalog:
         anthropic:
+          protocol: anthropic
           base_url: https://api.anthropic.com
     asserts:
       - matchRegex:
           path: data["providers.yaml"]
+          pattern: 'protocol: anthropic'
+      - matchRegex:
+          path: data["providers.yaml"]
           pattern: 'base_url: https://api.anthropic.com'
+  - it: rejects a providersCatalog entry that omits required protocol
+    template: deployment.yaml
+    set:
+      providersCatalog:
+        anthropic:
+          base_url: https://api.anthropic.com
+    asserts:
+      - failedTemplate:
+          errorPattern: 'providersCatalog\.anthropic.*protocol'
   - it: sets no BUSBAR_PROVIDERS when the image catalog is used
     template: deployment.yaml
     asserts:
