@@ -39,3 +39,10 @@ tests:
       - notMatchRegex:
           path: data["config.yaml"]
           pattern: 'chart default|TLS ends at'
+  - it: records plaintext acceptance without claiming that the Service terminates TLS
+    set:
+      dataTLS.acceptPlaintext: true
+    asserts:
+      - matchRegex:
+          path: data["config.yaml"]
+          pattern: 'reason: "chart: operator accepted plaintext on the pod listener\. The ClusterIP Service forwards TCP without TLS termination\."'

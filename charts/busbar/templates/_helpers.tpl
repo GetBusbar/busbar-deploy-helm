@@ -80,7 +80,7 @@ The admin_listen bind address. Loopback by default (never exposed); when the
 admin Service is enabled we bind 0.0.0.0 so it is reachable in-cluster.
 */}}
 {{- define "busbar.adminListen" -}}
-{{- if .Values.service.admin.enabled -}}
+{{- if (.Values.service.admin | default dict).enabled -}}
 0.0.0.0:8081
 {{- else -}}
 127.0.0.1:8081
@@ -98,7 +98,7 @@ clear message so the user never ships an un-bootable deployment.
 {{- if and .Values.adminTLS.enabled (not .Values.adminTLS.certManager.enabled) (not .Values.adminTLS.existingSecret) -}}
 {{ fail "\n\nadminTLS.enabled=true needs a server certificate, but neither adminTLS.certManager.enabled nor adminTLS.existingSecret is set.\n\nFix one of:\n  --set adminTLS.certManager.enabled=true --set adminTLS.certManager.issuerRef.name=<issuer>\n  --set adminTLS.existingSecret=<secret with tls.crt/tls.key>\n" }}
 {{- end -}}
-{{- if .Values.service.admin.enabled -}}
+{{- if (.Values.service.admin | default dict).enabled -}}
 {{- if not .Values.adminTLS.enabled -}}
 {{ fail "\n\nservice.admin.enabled=true exposes the admin plane on a non-loopback address (0.0.0.0:8081), which busbar's boot-guard REFUSES TO BOOT unless the admin listener requires mTLS (busbar 1.6.0 has no insecure waiver).\n\nFix:\n  --set adminTLS.enabled=true    (mTLS via cert-manager or an existing cert + client CA)\n\nOr leave service.admin.enabled=false (default) to keep the admin plane on loopback.\n" }}
 {{- end -}}
@@ -202,7 +202,7 @@ config the user actually needs instead of shipping a CrashLoopBackOff.
        leave them speaking HTTP to an HTTPS listener and crash-loop the pod. */ -}}
 {{- /* BUSBAR-3172: the plaintext acceptance is the operator's statement, never a chart default. */ -}}
 {{- if and (not .Values.dataTLS.enabled) (not .Values.dataTLS.acceptPlaintext) (not (hasKey $userCfg "listen_insecure_transport")) -}}
-{{- fail "\n\nThe data listener binds 0.0.0.0 and busbar 1.6 refuses a non-loopback listener without TLS unless you accept the plaintext in writing (BUSBAR-3172). The chart does not accept it for you.\n\nFix one of:\n  --set dataTLS.enabled=true,dataTLS.existingSecret=<secret>   (serve TLS from busbar)\n  --set dataTLS.acceptPlaintext=true   (TLS ends at your Service/Ingress/mesh)\n" -}}
+{{- fail "\n\nThe data listener binds 0.0.0.0 and busbar 1.6 refuses a non-loopback listener without TLS unless you accept the plaintext in writing (BUSBAR-3172). The chart does not accept it for you.\n\nFix one of:\n  --set dataTLS.enabled=true,dataTLS.existingSecret=<secret>   (serve TLS from busbar)\n  --set dataTLS.acceptPlaintext=true   (accept plaintext on the pod listener)\n" -}}
 {{- end -}}
 {{- end -}}
 {{- end }}
@@ -256,7 +256,7 @@ so a longer name renders but never creates a pod.
 {{/* Check the names of the same Services that the chart renders. */}}
 {{- define "busbar.validateServices" -}}
 {{- $services := list "data" -}}
-{{- if .Values.service.admin.enabled -}}
+{{- if (.Values.service.admin | default dict).enabled -}}
   {{- $services = append $services "admin" -}}
 {{- end -}}
 {{- if .Values.governance.enabled -}}
@@ -278,15 +278,28 @@ so a longer name renders but never creates a pod.
 {{- printf "%s-tls" (include "busbar.serviceName" (dict "root" . "suffix" "-admin")) -}}
 {{- end -}}
 
+{{/* Cover the engine's first start (200 + 105 seconds per conditional-records
+     plane), plus migration time, between the first and last probe failures. */}}
+{{- define "busbar.startupProbeTiming" -}}
+{{- $startup := .Values.startupProbe | default dict -}}
+{{- $period := int (default 10 $startup.periodSeconds) -}}
+{{- $planes := 7 -}}
+{{- if hasKey $startup "conditionalRecordsPlanes" -}}
+{{- $planes = int $startup.conditionalRecordsPlanes -}}
+{{- end -}}
+{{- $budget := add 200 (mul 105 $planes) (int (default 0 $startup.extraBudgetSeconds)) -}}
+periodSeconds: {{ $period }}
+failureThreshold: {{ add 1 (div (add $budget (sub $period 1)) $period) }}
+{{- end -}}
+
 {{/* Require the active upgrade holder and check quiescence before creating a workload. */}}
 {{- define "busbar.validateHandoff" -}}
-{{- if .Release.IsUpgrade -}}
 {{- $leaseName := printf "handoff-%s" .Release.Name -}}
 {{- $holder := .Values.governance.handoffHolder | default "" -}}
 {{- with lookup "coordination.k8s.io/v1" "Lease" .Release.Namespace $leaseName -}}
 {{- $annotations := .metadata.annotations | default dict -}}
-{{- if or (ne (get $annotations "busbar.dev/handoff-operation") "upgrade") (eq $holder "") (ne (get (.spec | default dict) "holderIdentity") $holder) -}}
-{{- fail (printf "upgrade blocked by handoff Lease %s: another handoff invocation holds the release lock; wait for it to finish before retrying" $leaseName) -}}
+{{- if or (not $.Release.IsUpgrade) (ne (get $annotations "busbar.dev/handoff-operation") "upgrade") (eq $holder "") (ne (get (.spec | default dict) "holderIdentity") $holder) -}}
+{{- fail (printf "%s blocked by handoff Lease %s: another handoff invocation holds the release lock; wait for it to finish before retrying" (ternary "upgrade" "install" $.Release.IsUpgrade) $leaseName) -}}
 {{- end -}}
 {{- end -}}
 {{- if not .Values.governance.workloadPaused -}}
@@ -307,7 +320,7 @@ so a longer name renders but never creates a pod.
 {{- $target := lookup "apps/v1" $targetKind .Release.Namespace $targetName -}}
 {{- $targetMetadata := get $target "metadata" | default dict -}}
 {{- $targetLabels := get $targetMetadata "labels" | default dict -}}
-{{- if not (and (eq (get $targetLabels "app.kubernetes.io/instance") .Release.Name) (hasKey $targetLabels "app.kubernetes.io/name")) -}}
+{{- if not (and .Release.IsUpgrade (eq (get $targetLabels "app.kubernetes.io/instance") .Release.Name) (hasKey $targetLabels "app.kubernetes.io/name") (not (get $targetMetadata "deletionTimestamp"))) -}}
 {{- range (lookup "v1" "Pod" .Release.Namespace "").items -}}
 {{- $labels := .metadata.labels | default dict -}}
 {{- /* Existing workload pods carry both selector labels. The Helm test pod carries only the instance label. */ -}}
@@ -315,6 +328,11 @@ so a longer name renders but never creates a pod.
 {{- fail (printf "workload handoff requires deletion of outgoing pod %s before continuing" .metadata.name) -}}
 {{- end -}}
 {{- end -}}
+{{- end -}}
+{{- if $target -}}
+{{- $selector := dig "spec" "selector" "matchLabels" (dict) $target | default dict -}}
+{{- if or (ne (get $selector "app.kubernetes.io/name") (include "busbar.name" .)) (ne (get $selector "app.kubernetes.io/instance") .Release.Name) -}}
+{{- fail (printf "existing %s %s has different selector labels; use the staged handoff (scripts/handoff-operation.sh) or restore the original selector labels" $targetKind $targetName) -}}
 {{- end -}}
 {{- end -}}
 {{- end -}}

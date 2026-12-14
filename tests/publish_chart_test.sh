@@ -157,6 +157,10 @@ elif ! command -v helm >/dev/null 2>&1; then
   bad "helm is required for the end-to-end cases"
 else
   gitenv="GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@example.invalid GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@example.invalid"
+  only_index_requested() {
+    has "$tmp/store/.requests" "GET index.yaml" &&
+      ! grep -qvx 'GET index.yaml' "$tmp/store/.requests"
+  }
   setup() { # fresh remote + work checkout detached at the chart tag, a fresh empty R2 store and GitHub
     rm -rf "$tmp/remote.git" "$tmp/work" "$tmp/store" "$tmp/gh"
     mkdir "$tmp/store" "$tmp/gh"
@@ -208,7 +212,7 @@ VALUES
   t "e2e reports verification failure" has "$tmp/publish.log" "default image verification failed"
   t "e2e passes the packaged default image to the verifier" has "$tmp/store/.image" \
     "getbusbar/busbar $(sed -n 's/^appVersion: "\(.*\)"$/\1/p' "$root/charts/busbar/Chart.yaml")"
-  t "e2e no index, archive, or backfill requests before verification" test ! -e "$tmp/store/.requests"
+  t "e2e only reads the served index before verification" only_index_requested
 
   for image_tag in "''" '"v2.3.4"'; do
     setup "$image_tag"
@@ -217,7 +221,7 @@ VALUES
     out=$(publish VERIFY_IMAGE_FAIL=1); rc=$?
     t "e2e refuses the unverified YAML image with tag $image_tag" test "$rc" -ne 0
     t "e2e parses YAML metadata and defaults with tag $image_tag" has "$tmp/store/.image" "getbusbar/busbar $expected_tag"
-    t "e2e verification failure for tag $image_tag prevents repository requests" test ! -e "$tmp/store/.requests"
+    t "e2e only reads the served index for tag $image_tag when verification fails" only_index_requested
   done
 
   setup '"v2.3.4"'
@@ -239,8 +243,10 @@ VALUES
   t "e2e index has the new url" has "$tmp/store/index.yaml" "http://r2.test/helm/busbar-$version.tgz"
   t "e2e index keeps 0.2.10 on the new host" has "$tmp/store/index.yaml" "http://r2.test/helm/busbar-0.2.10.tgz"
   t "e2e index has no github release url" lacks "$tmp/store/index.yaml" "releases/download"
-  out=$(publish); rc=$?
+  rm -f "$tmp/store/.image"
+  out=$(publish VERIFY_IMAGE_FAIL=1); rc=$?
   t "e2e refuses republish" sh -c "[ $rc -ne 0 ] && printf '%s' '$out' | grep -Fq 'already published'"
+  t "e2e skips image verification for an indexed version" test ! -e "$tmp/store/.image"
 
   # A later chart: the served index is the base and nothing is backfilled.
   # The first attempt writes the archive but receives a redirect on the index PUT.
@@ -512,7 +518,7 @@ cat > "$registry" <<'REGISTRY'
 #!/bin/sh
 [ "$1" = --disable ] || exit 2
 shift
-out= method=GET location=false range= write_status=false fail_http=false
+out= method=GET location=false range= write_status=false fail_http=false speed_time= speed_limit= max_time=
 while [ "$#" -gt 0 ]; do
   case "$1" in
     -o) out=$2; shift ;;
@@ -521,7 +527,10 @@ while [ "$#" -gt 0 ]; do
     --location) location=true ;;
     --fail) fail_http=true ;;
     -w) write_status=true; shift ;;
-    -H|--connect-timeout|--max-time) shift ;;
+    --max-time) max_time=$2; shift ;;
+    --speed-time) speed_time=$2; shift ;;
+    --speed-limit) speed_limit=$2; shift ;;
+    -H|--connect-timeout) shift ;;
     https://*) url=$1 ;;
   esac
   shift
@@ -652,6 +661,9 @@ case "$url" in
     if [ -n "${BLOB_REQUESTS:-}" ]; then printf '%s\n' "$url" >> "$BLOB_REQUESTS"; fi
     digest=${url##*/}
     blob=$fixtures/blobs/$digest
+    if [ -n "${LAYER_TRANSFER_LOG:-}" ] && [ "$digest" = "$amd_layer" ]; then
+      printf '%s %s %s\n' "$speed_time" "$speed_limit" "$max_time" >> "$LAYER_TRANSFER_LOG"
+    fi
     if [ "$method" = HEAD ]; then
       [ -f "$blob" ] || exit 7
       [ "$write_status" = false ] || printf '200'
@@ -685,6 +697,24 @@ verify_registry() {
   EXPECTED_PLATFORMS="$1" CURL="$registry" "$root/scripts/ci/verify-image.sh" getbusbar/busbar "$2" 1 0
 }
 t "image verifier accepts both expected platforms" verify_registry linux/amd64,linux/arm64 both
+transfer_log=$tmp/layer-transfer
+t "layer download succeeds with the default transfer settings" env LAYER_TRANSFER_LOG="$transfer_log" \
+  EXPECTED_PLATFORMS=linux/amd64 CURL="$registry" "$root/scripts/ci/verify-image.sh" getbusbar/busbar single 1 0
+t "layer download uses stall protection and a 600-second floor" has "$transfer_log" "30 1024 600"
+t "layer download accepts transfer overrides" env LAYER_TRANSFER_LOG="$transfer_log" \
+  VERIFY_IMAGE_BLOB_SPEED_TIME=20 VERIFY_IMAGE_BLOB_SPEED_LIMIT=2048 VERIFY_IMAGE_BLOB_MAX_TIME=900 \
+  EXPECTED_PLATFORMS=linux/amd64 CURL="$registry" "$root/scripts/ci/verify-image.sh" getbusbar/busbar single 1 0
+t "layer curl receives the configured limits" has "$transfer_log" "20 2048 900"
+# Misdeclare the layer as 1 GiB to exercise its transfer budget without a large fixture.
+env LAYER_SIZE_DELTA=1073741824 LAYER_TRANSFER_LOG="$transfer_log" \
+  EXPECTED_PLATFORMS=linux/amd64 CURL="$registry" "$root/scripts/ci/verify-image.sh" getbusbar/busbar single 1 0 >/dev/null 2>&1
+t "layer curl scales its transfer ceiling with the declared size" has "$transfer_log" "30 1024 1144"
+for setting in VERIFY_IMAGE_BLOB_SPEED_TIME VERIFY_IMAGE_BLOB_SPEED_LIMIT VERIFY_IMAGE_BLOB_MAX_TIME; do
+  out=$(env "$setting=0" CURL="$registry" "$root/scripts/ci/verify-image.sh" getbusbar/busbar single 1 0 2>&1); rc=$?
+  printf '%s\n' "$out" > "$tmp/verify.log"
+  t "image verifier rejects zero $setting" test "$rc" -eq 2
+  t "image verifier identifies invalid $setting" has "$tmp/verify.log" "$setting must be a positive integer"
+done
 out=$(REGISTRY_LAYERS=empty-blob verify_registry linux/amd64,linux/arm64 both 2>&1); rc=$?
 t "image verifier accepts an empty tar archive with the correct digest" test "$rc" -eq 0
 blob_url=https://registry-1.docker.io/v2/getbusbar/busbar/blobs/$arm_layer
@@ -840,26 +870,26 @@ if [ "${1:-}" != --without-helm ] && command -v helm >/dev/null 2>&1; then
   t "e2e real verifier rejects an arm64-only HTTP 200 index" test "$rc" -ne 0
   t "e2e real verifier reports the missing platform" has "$tmp/publish.log" "HTTP 200/platform-mismatch"
   t "e2e publisher reports default image verification failure" has "$tmp/publish.log" "default image verification failed"
-  t "e2e publisher makes no chart repository requests" test ! -e "$tmp/store/.requests"
+  t "e2e publisher only reads the served index" only_index_requested
 
   out=$(publish VERIFY_IMAGE_BIN= REGISTRY="$registry" REGISTRY_INDEX=missing-child PATH="$tmp/no-wait:$PATH"); rc=$?
   printf '%s\n' "$out" > "$tmp/publish.log"
   t "e2e real verifier rejects an index with an unavailable amd64 child" test "$rc" -ne 0
   t "e2e real verifier reports the child manifest HTTP status" has "$tmp/publish.log" "HTTP 200/child-missing/404"
-  t "e2e missing child prevents chart repository requests" test ! -e "$tmp/store/.requests"
+  t "e2e missing child only reads the served index" only_index_requested
 
   out=$(publish VERIFY_IMAGE_BIN= REGISTRY="$registry" REGISTRY_INDEX=wrong-arm-config PATH="$tmp/no-wait:$PATH"); rc=$?
   printf '%s\n' "$out" > "$tmp/publish.log"
   t "e2e refuses publish when the arm64 child config says amd64" test "$rc" -ne 0
   t "e2e reports the child config platform mismatch" has "$tmp/publish.log" "HTTP 200/platform-mismatch"
   t "e2e reports image verification failure for the mismatched config" has "$tmp/publish.log" "default image verification failed"
-  t "e2e mismatched config prevents chart repository requests" test ! -e "$tmp/store/.requests"
+  t "e2e mismatched config only reads the served index" only_index_requested
 
   out=$(publish VERIFY_IMAGE_BIN= REGISTRY="$registry" REGISTRY_INDEX=invalid-rootfs PATH="$tmp/no-wait:$PATH"); rc=$?
   printf '%s\n' "$out" > "$tmp/publish.log"
   t "e2e refuses publish when the config declares too few diff IDs" test "$rc" -ne 0
   t "e2e reports the invalid rootfs" has "$tmp/publish.log" "HTTP 200/config-invalid"
-  t "e2e invalid rootfs prevents chart repository requests" test ! -e "$tmp/store/.requests"
+  t "e2e invalid rootfs only reads the served index" only_index_requested
 
   for archive in plaintext-gzip zip-gzip; do
     out=$(publish VERIFY_IMAGE_BIN= REGISTRY="$registry" REGISTRY_INDEX=both \
@@ -867,7 +897,7 @@ if [ "${1:-}" != --without-helm ] && command -v helm >/dev/null 2>&1; then
     printf '%s\n' "$out" > "$tmp/publish.log"
     t "e2e refuses publish for $archive with matching descriptors and DiffID" test "$rc" -ne 0
     t "e2e reports the invalid $archive layer archive" has "$tmp/publish.log" "HTTP 200/blob-invalid"
-    t "e2e $archive prevents chart repository requests" test ! -e "$tmp/store/.requests"
+    t "e2e $archive only reads the served index" only_index_requested
   done
 
   for mode in unsupported-rootfs wrong-diffid; do
@@ -879,7 +909,7 @@ if [ "${1:-}" != --without-helm ] && command -v helm >/dev/null 2>&1; then
     printf '%s\n' "$out" > "$tmp/publish.log"
     t "e2e refuses publish for $mode" test "$rc" -ne 0
     t "e2e reports $expected_status for $mode" has "$tmp/publish.log" "HTTP $expected_status"
-    t "e2e $mode prevents chart repository requests" test ! -e "$tmp/store/.requests"
+    t "e2e $mode only reads the served index" only_index_requested
   done
 
   out=$(publish VERIFY_IMAGE_BIN= REGISTRY="$registry" REGISTRY_INDEX=both \
@@ -888,7 +918,7 @@ if [ "${1:-}" != --without-helm ] && command -v helm >/dev/null 2>&1; then
   t "e2e refuses publish when a truncated full GET follows successful HEAD and range requests" test "$rc" -ne 0
   t "e2e reports the arm64 layer digest mismatch" has "$tmp/publish.log" "HTTP 200/blob-invalid"
   t "e2e reports the default image verification failure" has "$tmp/publish.log" "default image verification failed"
-  t "e2e arm64 layer GET failure prevents chart repository requests" test ! -e "$tmp/store/.requests"
+  t "e2e arm64 layer GET failure only reads the served index" only_index_requested
 
   for mismatch in child-digest child-size config-size layer-size; do
     case "$mismatch" in
@@ -902,7 +932,7 @@ if [ "${1:-}" != --without-helm ] && command -v helm >/dev/null 2>&1; then
     printf '%s\n' "$out" > "$tmp/publish.log"
     t "e2e refuses publish on $mismatch mismatch" test "$rc" -ne 0
     t "e2e reports verifier status for $mismatch mismatch" has "$tmp/publish.log" "HTTP 200/$status"
-    t "e2e $mismatch mismatch prevents chart repository requests" test ! -e "$tmp/store/.requests"
+    t "e2e $mismatch mismatch only reads the served index" only_index_requested
   done
 
   for manifest_mode in both single; do
@@ -916,7 +946,7 @@ if [ "${1:-}" != --without-helm ] && command -v helm >/dev/null 2>&1; then
     t "e2e refuses publish for missing layer in $manifest_mode" test "$rc" -ne 0
     t "e2e reports missing layer status in $manifest_mode" has "$tmp/publish.log" "HTTP 200/blob-missing"
     t "e2e reports image verification failure in $manifest_mode" has "$tmp/publish.log" "default image verification failed"
-    t "e2e missing layer in $manifest_mode prevents chart repository requests" test ! -e "$tmp/store/.requests"
+    t "e2e missing layer in $manifest_mode only reads the served index" only_index_requested
   done
 
   out=$(publish VERIFY_IMAGE_BIN= REGISTRY="$registry" REGISTRY_INDEX=both); rc=$?

@@ -8,6 +8,8 @@ metadata:
   labels:
     {{- include "busbar.labels" . | nindent 4 }}
 spec:
+  {{- $startupTiming := include "busbar.startupProbeTiming" . | fromYaml }}
+  progressDeadlineSeconds: {{ max 600 (add 120 (mul $startupTiming.failureThreshold $startupTiming.periodSeconds)) }}
   {{- if not .Values.autoscaling.enabled }}
   replicas: {{ .Values.replicaCount }}
   {{- end }}

@@ -298,7 +298,8 @@ adminTLS:
   # when certManager.enabled=false. Mounted at /etc/busbar/tls/admin.
   existingSecret: ""
   # -- Secret holding the client CA bundle (ca.crt) that admin clients must
-  # chain to (mTLS). Required when exposing the admin listener. Mounted at /etc/busbar/tls/admin-ca.
+  # chain to (mTLS). Required when exposing the admin listener. Use a trust-bundle-only
+  # Secret. Only ca.crt is mounted at /etc/busbar/tls/admin-ca.
   clientCASecret: ""
 
 dataTLS:
@@ -310,10 +311,10 @@ dataTLS:
   # -- Accept, in writing, that the data listener serves plaintext (renders listen_insecure_transport).
   # busbar 1.6 refuses a non-loopback listener without TLS (BUSBAR-3172) unless the operator says so;
   # the chart never says it for you. With neither this nor dataTLS.enabled (nor your own
-  # config.listen_insecure_transport) the render fails. Set it only when TLS ends in front of the pod.
+  # config.listen_insecure_transport) the render fails. Use an external TLS terminator for encrypted client traffic.
   acceptPlaintext: false
   # -- Reason recorded in the acceptance when acceptPlaintext is true.
-  plaintextReason: "chart: TLS terminated by the Service, Ingress or mesh in front of the pod"
+  plaintextReason: "chart: operator accepted plaintext on the pod listener. The ClusterIP Service forwards TCP without TLS termination."
 
 ingress:
   # -- Create an Ingress for the data plane.

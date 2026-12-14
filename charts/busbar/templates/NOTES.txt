@@ -58,7 +58,8 @@ DATA PLANE (public LLM proxy, port 8080)
 
 ADMIN PLANE (port 8081)
 -----------------------
-{{- if .Values.service.admin.enabled }}
+{{- $adminSvc := .Values.service.admin | default dict }}
+{{- if $adminSvc.enabled }}
   {{- $adminServiceName := include "busbar.serviceName" (dict "root" . "suffix" "-admin") }}
   The admin plane is EXPOSED via Service {{ $adminServiceName }} (bound 0.0.0.0:8081).
   {{- if .Values.adminTLS.enabled }}
@@ -67,7 +68,7 @@ ADMIN PLANE (port 8081)
   {{- end }}
 
   Port-forward the admin Service to a local port:
-    kubectl -n {{ .Release.Namespace }} port-forward svc/{{ $adminServiceName }} 8081:{{ .Values.service.admin.port }}
+    kubectl -n {{ .Release.Namespace }} port-forward svc/{{ $adminServiceName }} 8081:{{ $adminSvc.port }}
   HTTPS health checks require a client certificate and key even though /healthz
   does not require an admin token. Use your server CA bundle and a hostname in
   the server certificate (for cert-manager, the Service DNS name):

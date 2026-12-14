@@ -61,6 +61,9 @@ tests:
             name: admin-ca
             secret:
               secretName: "yes"
+              items:
+                - key: ca.crt
+                  path: ca.crt
         template: deployment.yaml
       - equal:
           path: metadata.name
@@ -189,6 +192,9 @@ tests:
             name: admin-ca
             secret:
               secretName: my-admin-ca
+              items:
+                - key: ca.crt
+                  path: ca.crt
       - contains:
           path: spec.template.spec.containers[0].volumeMounts
           content:
@@ -241,3 +247,17 @@ tests:
     asserts:
       - failedTemplate:
           errorPattern: adminTLS.clientCASecret
+  - it: keeps the admin listener on loopback when service.admin is null
+    set:
+      service.admin: null
+    asserts:
+      - hasDocuments:
+          count: 0
+        template: service-admin.yaml
+      - matchRegex:
+          path: data["config.yaml"]
+          pattern: 'admin_listen: "127\.0\.0\.1:8081"'
+        template: configmap.yaml
+      - hasDocuments:
+          count: 1
+        template: deployment.yaml

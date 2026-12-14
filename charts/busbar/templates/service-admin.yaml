@@ -1,4 +1,5 @@
-{{- if .Values.service.admin.enabled -}}
+{{- $adminSvc := .Values.service.admin | default dict -}}
+{{- if $adminSvc.enabled -}}
 apiVersion: v1
 kind: Service
 metadata:
@@ -7,12 +8,12 @@ metadata:
     {{- include "busbar.labels" . | nindent 4 }}
     app.kubernetes.io/component: admin
 spec:
-  type: {{ .Values.service.admin.type }}
+  type: {{ $adminSvc.type }}
   selector:
     {{- include "busbar.selectorLabels" . | nindent 4 }}
   ports:
     - name: admin
-      port: {{ .Values.service.admin.port }}
+      port: {{ $adminSvc.port }}
       targetPort: admin
       protocol: TCP
 {{- end }}

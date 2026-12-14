@@ -216,3 +216,11 @@ tests:
     asserts:
       - failedTemplate:
           errorPattern: requires a positive resources\.requests\.cpu
+  - it: accepts a positive micro-CPU request for autoscaling
+    template: hpa.yaml
+    set:
+      autoscaling.enabled: true
+      resources.requests.cpu: 125000u
+    asserts:
+      - isKind:
+          of: HorizontalPodAutoscaler
