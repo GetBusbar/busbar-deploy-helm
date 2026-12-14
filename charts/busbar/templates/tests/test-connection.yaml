@@ -12,6 +12,7 @@ metadata:
     "helm.sh/hook": test
     "helm.sh/hook-delete-policy": before-hook-creation,hook-succeeded
 spec:
+  activeDeadlineSeconds: 90
   automountServiceAccountToken: false
   restartPolicy: Never
   securityContext:
@@ -40,13 +41,15 @@ spec:
         # fails instantly with "Could not connect to server". Retry rather than
         # report a healthy gateway as broken.
         - "--retry"
-        - "10"
+        - "5"
         - "--retry-delay"
         - "2"
+        - "--retry-max-time"
+        - "60"
         - "--retry-connrefused"
         - "--retry-all-errors"
         - "--max-time"
-        - "60"
+        - "15"
         - "{{ if .Values.dataTLS.enabled }}https{{ else }}http{{ end }}://{{ include "busbar.serviceName" (dict "root" . "suffix" "-data") }}:{{ .Values.service.data.port }}/healthz"
         {{- if .Values.dataTLS.enabled }}
         - "--insecure"

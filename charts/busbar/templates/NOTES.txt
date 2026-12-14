@@ -30,7 +30,7 @@ WORKLOAD
   set config.plugins.enabled=true + config.plugins.dir, pin its archive SHA-256
   in config.plugins.fetch, then set governance.store.module to it.
   {{- else }}
-  Durable store DB at {{ .Values.governance.dbPath }}.
+  Durable store DB at {{ include "busbar.governanceDBPath" . }}.
   {{- end }}
   {{- end }}
   Horizontal scale of a shared single-writer store is NOT supported.
