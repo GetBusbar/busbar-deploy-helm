@@ -308,11 +308,20 @@ expect_invalid() {
 for operation in rollback upgrade; do
   destination=$chart
   [[ $operation != rollback ]] || destination=7
-  for flag in --namespace --namespace=other -n -nother -inother --kube-context --kubeconfig=other --kube-token=token; do
+  for flag in --namespace --namespace=other -n -nother -inother --kube-context --kubeconfig=other --kube-token=token --dry-run --dry-run=client --dry-run=server; do
     expect_invalid "$operation" "$destination" "$flag" other
   done
   HELM_KUBEAPISERVER=https://elsewhere.invalid expect_invalid "$operation" "$destination"
 done
+# Option terminator: holder flags must be placed before `--`.
+rm -f "$work/events" "$work/helm-args"
+run_handoff upgrade "$chart" --wait --
+holder_id=$(cat "$work/helm-holder")
+[[ -n $holder_id && ! -e $work/lease ]]
+expected_terminator=$'--wait\n--set-literal\ngovernance.handoffHolder='"$holder_id"$'\n--set-string\ngovernance.handoffHolder='"$holder_id"$'\n--'
+actual_tail=$(tail -n 6 "$work/helm-args")
+[[ $actual_tail == "$expected_terminator" ]]
+rm -f "$work/events" "$work/helm-args"
 for revision in 0 abc --flag; do
   expect_invalid rollback "$revision"
 done

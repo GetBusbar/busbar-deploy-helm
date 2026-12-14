@@ -30,12 +30,23 @@ fi
 namespace=$1 release=$2 destination=$3
 shift 3
 
-# Preserve the cluster and namespace checked by preflight.
+# Preserve the cluster and namespace checked by preflight and refuse dry runs
+# before writing a live Lease.
+seen_terminator=0
 for arg in "$@"; do
+  if [[ $arg == -- ]]; then
+    seen_terminator=1
+    continue
+  fi
   case "$arg" in
     --namespace|--namespace=*|-n*|-i*n*|--kube*)
       echo "handoff $operation: supply the Kubernetes target before the namespace" >&2
       exit 2 ;;
+    --dry-run|--dry-run=*)
+      if [[ $seen_terminator == 0 ]]; then
+        echo "handoff $operation: --dry-run is not supported because handoff acquires a live Lease; run 'helm $operation --dry-run' directly after handoff-preflight.sh" >&2
+        exit 2
+      fi ;;
   esac
 done
 if [[ -n ${HELM_KUBEAPISERVER:-} ]]; then
@@ -114,8 +125,21 @@ chart_supports_handoff_holder() {
 
 if [[ $operation == upgrade ]]; then
   if chart_supports_handoff_holder "$@"; then
-    # Helm merges literal values after the other --set variants.
-    set -- "$@" --set-literal "governance.handoffHolder=$holder_id" --set-string "governance.handoffHolder=$holder_id"
+    # Helm merges literal values after the other --set variants. Insert them
+    # before any `--` option terminator so Helm parses them as flags.
+    injected=()
+    inserted=0
+    for arg in "$@"; do
+      if [[ $inserted == 0 && $arg == -- ]]; then
+        injected+=(--set-literal "governance.handoffHolder=$holder_id" --set-string "governance.handoffHolder=$holder_id")
+        inserted=1
+      fi
+      injected+=("$arg")
+    done
+    if [[ $inserted == 0 ]]; then
+      injected+=(--set-literal "governance.handoffHolder=$holder_id" --set-string "governance.handoffHolder=$holder_id")
+    fi
+    set -- "${injected[@]}"
   elif [[ $? != 1 ]]; then
     echo "handoff upgrade: could not inspect governance.handoffHolder support in chart '$destination'" >&2
     exit 1
