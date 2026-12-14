@@ -1,4 +1,5 @@
 {{- if not .Values.governance.enabled -}}
+{{- include "busbar.validateStoreScale" . -}}
 {{- include "busbar.validateHandoff" . -}}
 {{- if not .Values.governance.workloadPaused -}}
 apiVersion: apps/v1

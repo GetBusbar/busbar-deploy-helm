@@ -17,6 +17,7 @@ tests:
       fullnameOverride: custom-workload
       autoscaling.enabled: true
       autoscaling.targetCPUUtilizationPercentage: 150
+      config.store.module: postgres
     asserts:
       - equal:
           path: spec.metrics[0].resource.target.averageUtilization
@@ -211,6 +212,7 @@ tests:
     template: hpa.yaml
     set:
       autoscaling.enabled: true
+      config.store.module: postgres
       resources.requests.cpu: null
       resources.limits.cpu: "1"
     asserts:
@@ -229,6 +231,7 @@ tests:
     template: hpa.yaml
     set:
       autoscaling.enabled: true
+      config.store.module: postgres
       resources.requests.cpu: 125000u
     asserts:
       - isKind:

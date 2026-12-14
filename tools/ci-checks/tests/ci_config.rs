@@ -20,7 +20,7 @@ const ON_PREM_TAGS: [&str; 7] = [
     "x86-protected",
     "macos-protected",
 ];
-const LIVE_TAGS: [&str; 3] = ["native", "linux", "native-protected"];
+const LIVE_TAGS: [&str; 4] = ["native", "linux", "native-protected", "linux-protected"];
 const CARRIED: [&str; 1] = ["chart-install"];
 
 fn repo_file(rel: &str) -> String {
@@ -144,15 +144,11 @@ fn tags_of(body: &str) -> Result<Vec<String>, &'static str> {
     }
     Ok(tags
         .into_iter()
-        .map(|tag| {
-            tag.trim()
-                .trim_matches(['"', '\''])
-                .replace("${BUSBAR_POOL_SUFFIX}", "")
-        })
+        .map(|tag| tag.trim().trim_matches(['"', '\'']).to_owned())
         .collect())
 }
 
-fn validate_runner_tags(text: &str, allowed: &[&str]) -> Result<(), String> {
+fn validate_runner_tag_sets(text: &str, runners: &[&[&str]]) -> Result<(), String> {
     for (name, body) in jobs(text)? {
         if name.starts_with('.')
             || [
@@ -172,14 +168,40 @@ fn validate_runner_tags(text: &str, allowed: &[&str]) -> Result<(), String> {
         {
             continue;
         }
-        let tags = tags_of(&body).map_err(|error| format!("{name}: {error}"))?;
-        for tag in tags {
-            if !allowed.contains(&tag.as_str()) {
-                return Err(format!("{name}: unknown runner tag {tag:?}"));
+        let templates = tags_of(&body).map_err(|error| format!("{name}: {error}"))?;
+        let suffixes: &[&str] = if templates
+            .iter()
+            .any(|tag| tag.contains("${BUSBAR_POOL_SUFFIX}"))
+        {
+            &["", "-protected"]
+        } else {
+            &[""]
+        };
+        for suffix in suffixes {
+            let resolved: Vec<String> = templates
+                .iter()
+                .map(|tag| tag.replace("${BUSBAR_POOL_SUFFIX}", suffix))
+                .collect();
+            for tag in &resolved {
+                if !runners.iter().any(|runner| runner.contains(&tag.as_str())) {
+                    return Err(format!("{name}: unknown runner tag {tag:?}"));
+                }
+            }
+            if !runners
+                .iter()
+                .any(|runner| resolved.iter().all(|tag| runner.contains(&tag.as_str())))
+            {
+                return Err(format!("{name}: no runner serves tag set {resolved:?}"));
             }
         }
     }
     Ok(())
+}
+
+fn validate_runner_tags(text: &str, allowed: &[&str]) -> Result<(), String> {
+    let runners: Vec<[&str; 1]> = allowed.iter().map(|&tag| [tag]).collect();
+    let slices: Vec<&[&str]> = runners.iter().map(|runner| runner.as_slice()).collect();
+    validate_runner_tag_sets(text, &slices)
 }
 
 fn has_line(body: &str, key: &str, value: &str) -> bool {
@@ -482,6 +504,27 @@ fn runner_tag_validation_requires_tags_for_every_job() {
         validate_runner_tags("job:\n  tags: []\n  script: [test]\n", &LIVE_TAGS),
         Err("job: expected at least one runner tag".into())
     );
+}
+
+#[test]
+fn runner_tag_validation_checks_protected_pool_suffix() {
+    let ci = "chart-install:\n  tags: [\"linux${BUSBAR_POOL_SUFFIX}\"]\n  script: [test]\n";
+    let without_protected_linux = ["native", "linux", "native-protected"];
+    assert_eq!(
+        validate_runner_tags(ci, &without_protected_linux),
+        Err("chart-install: unknown runner tag \"linux-protected\"".into())
+    );
+    assert_eq!(validate_runner_tags(ci, &LIVE_TAGS), Ok(()));
+}
+
+#[test]
+fn runner_tag_validation_requires_single_runner_for_full_tag_set() {
+    let ci = "job:\n  tags: [native, linux]\n  script: [test]\n";
+    assert_eq!(
+        validate_runner_tag_sets(ci, &[&["native"], &["linux"]]),
+        Err("job: no runner serves tag set [\"native\", \"linux\"]".into())
+    );
+    assert_eq!(validate_runner_tag_sets(ci, &[&["native", "linux"]]), Ok(()));
 }
 
 #[test]
