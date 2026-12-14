@@ -328,46 +328,81 @@ while [ "$#" -gt 0 ]; do
   esac
   shift
 done
-amd_digest=sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
-arm_digest=sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
 fixtures=${0%/*}
 . "$fixtures/blob-digests"
+descriptor() {
+  printf '{"digest":"%s","size":%s}' "$1" "$2"
+}
+blob_size() {
+  wc -c < "$fixtures/blobs/$1"
+}
 manifest() {
-  layers=$1 config=$2
+  layer_digest=$1 config_digest=$2
+  config_size=$(blob_size "$config_digest")
+  layer_size=$(blob_size "$layer_digest")
+  config_size=$((config_size + ${CONFIG_SIZE_DELTA:-0}))
+  layer_size=$((layer_size + ${LAYER_SIZE_DELTA:-0}))
   case "${REGISTRY_LAYERS:-}" in
     empty) layers='[]' ;;
-    malformed) layers='[{"digest":"sha256:invalid"}]' ;;
+    malformed) layers='[{"digest":"sha256:invalid","size":0}]' ;;
     unbounded)
-      layers=$(jq -nc '[range(1; 257) | tostring | ("0000000000000000000000000000000000000000000000000000000000000000" + .)[-64:] | {digest: ("sha256:" + .)}]') || exit 7 ;;
-    empty-blob) layers='[{"digest":"'"$empty_layer"'"}]' ;;
-    *) layers='[{"digest":"'"$layers"'"}]' ;;
+      layers=$(jq -nc '[range(1; 257) | tostring | ("0000000000000000000000000000000000000000000000000000000000000000" + .)[-64:] | {digest: ("sha256:" + .), size: 0}]') || exit 7 ;;
+    empty-blob) layers="[$(descriptor "$empty_layer" "$(blob_size "$empty_layer")")]" ;;
+      duplicate) layers="[$(descriptor "$layer_digest" "$layer_size"),$(descriptor "$layer_digest" "$layer_size")]" ;;
+    conflicting-sizes) layers="[$(descriptor "$layer_digest" "$layer_size"),$(descriptor "$layer_digest" "$((layer_size + 1))")]" ;;
+    negative|fractional|string)
+      case "$REGISTRY_LAYERS" in
+        negative) layer_size=-1 ;;
+        fractional) layer_size=1.5 ;;
+        string) layer_size='"1"' ;;
+      esac
+      layers="[$(descriptor "$layer_digest" "$layer_size")]" ;;
+    *) layers="[$(descriptor "$layer_digest" "$layer_size")]" ;;
   esac
-  printf '{"schemaVersion":2,"config":{"digest":"%s"},"layers":%s}\n' "$config" "$layers" > "$out"
+  printf '{"schemaVersion":2,"config":%s,"layers":%s}\n' "$(descriptor "$config_digest" "$config_size")" "$layers"
+}
+manifest_digest() {
+  hash=$(printf '%s\n' "$1" | shasum -a 256) || return 7
+  printf 'sha256:%s' "${hash%% *}"
+}
+child_descriptor() {
+  child_size=$(printf '%s\n' "$1" | wc -c)
+  child_size=$((child_size + ${CHILD_SIZE_DELTA:-0}))
+  printf '{"mediaType":"application/vnd.oci.image.manifest.v1+json","digest":"%s","size":%s,"platform":{"os":"linux","architecture":"%s"}}' \
+    "$2" "$child_size" "$3"
 }
 case "$url" in
   https://auth.docker.io/*) printf '%s\n' '{"token":"test-token"}' ;;
   */manifests/*)
     [ "$method" = GET ] && [ -n "$out" ] && [ "$out" != /dev/null ] || exit 7
+    amd_manifest=$(manifest "$amd_layer" "$amd_config") || exit 7
+    arm_manifest_config=$arm_config
+    [ "${REGISTRY_INDEX:-}" != wrong-arm-config ] || arm_manifest_config=$amd_config
+    arm_manifest=$(manifest "$arm_layer" "$arm_manifest_config") || exit 7
+    amd_digest=$(manifest_digest "$amd_manifest") || exit 7
+    arm_digest=$(manifest_digest "$arm_manifest") || exit 7
     case "$url" in
       */"$amd_digest")
         if [ "${REGISTRY_INDEX:-}" = missing-child ]; then
           printf '404'
           exit 0
         fi
-        manifest "$amd_layer" "$amd_config" ;;
-      */"$arm_digest")
-        config=$arm_config
-        [ "${REGISTRY_INDEX:-}" != wrong-arm-config ] || config=$amd_config
-        manifest "$arm_layer" "$config" ;;
+        if [ "${REGISTRY_INDEX:-}" = wrong-child-digest ]; then
+          # Change only the placement of whitespace, preserving JSON and byte size.
+          printf ' %s' "$amd_manifest" > "$out"
+        else
+          printf '%s\n' "$amd_manifest" > "$out"
+        fi ;;
+      */"$arm_digest") printf '%s\n' "$arm_manifest" > "$out" ;;
       */sha256:*) exit 7 ;;
       *)
         case "${REGISTRY_INDEX:-${url##*/}}" in
-          single) manifest "$amd_layer" "$amd_config"; printf '200'; exit 0 ;;
+          single) printf '%s\n' "$amd_manifest" > "$out"; printf '200'; exit 0 ;;
         esac
-        amd='{"mediaType":"application/vnd.oci.image.manifest.v1+json","digest":"sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","platform":{"os":"linux","architecture":"amd64"}}'
-        arm='{"mediaType":"application/vnd.oci.image.manifest.v1+json","digest":"sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","platform":{"os":"linux","architecture":"arm64"}}'
+        amd=$(child_descriptor "$amd_manifest" "$amd_digest" amd64)
+        arm=$(child_descriptor "$arm_manifest" "$arm_digest" arm64)
         case "${REGISTRY_INDEX:-${url##*/}}" in
-          both|missing-child|wrong-arm-config) manifests="$amd,$arm" ;;
+          both|missing-child|wrong-arm-config|wrong-child-digest) manifests="$amd,$arm" ;;
           arm64) manifests=$arm ;;
           *) manifests=$amd ;;
         esac
@@ -376,6 +411,7 @@ case "$url" in
     printf '200' ;;
   */blobs/*)
     [ "$location" = true ] || exit 7
+    if [ -n "${BLOB_REQUESTS:-}" ]; then printf '%s\n' "$url" >> "$BLOB_REQUESTS"; fi
     digest=${url##*/}
     blob=$fixtures/blobs/$digest
     if [ "$method" = HEAD ]; then
@@ -390,13 +426,15 @@ case "$url" in
     fi
     [ -f "$blob" ] || exit 7
     status=200
+    exec 3>&1
+    [ -z "$out" ] || exec 3>"$out"
     if [ "$range" = 0-0 ]; then
       status=206
-      head -c 1 "$blob" > "${out:-/dev/stdout}" || exit 7
+      head -c 1 "$blob" >&3 || exit 7
     elif [ "$digest" = "${CORRUPT_BLOB:-}" ]; then
-      head -c 1 "$blob" > "${out:-/dev/stdout}" || exit 7
+      head -c 1 "$blob" >&3 || exit 7
     else
-      cat "$blob" > "${out:-/dev/stdout}" || exit 7
+      cat "$blob" >&3 || exit 7
       # A transfer error must fail even if every byte arrived before curl reported it.
       [ "$digest" != "${FAILED_TRANSFER_BLOB:-}" ] || exit 18
     fi
@@ -431,6 +469,27 @@ printf '%s\n' "$out" > "$tmp/verify.log"
 t "image verifier rejects an arm64 child with an amd64 config" test "$rc" -ne 0
 t "image verifier reports the child config platform mismatch" has "$tmp/verify.log" "HTTP 200/platform-mismatch"
 t "image verifier reads the platform from single-manifest image config" verify_registry linux/amd64 single
+expect_registry_failure() {
+  expected_status=$1
+  shift
+  if out=$(env EXPECTED_PLATFORMS=linux/amd64,linux/arm64 CURL="$registry" "$@" "$root/scripts/ci/verify-image.sh" getbusbar/busbar fixture 1 0 2>&1); then
+    return 1
+  fi
+  printf '%s\n' "$out" > "$tmp/verify.log"
+  has "$tmp/verify.log" "HTTP $expected_status"
+}
+t "image verifier rejects modified child manifest bytes of the same size" \
+  expect_registry_failure 200/manifest-digest-or-size-mismatch REGISTRY_INDEX=wrong-child-digest BLOB_REQUESTS="$tmp/blob-requests"
+t "image verifier rejects an incorrect child size with matching digest" \
+  expect_registry_failure 200/manifest-digest-or-size-mismatch REGISTRY_INDEX=both CHILD_SIZE_DELTA=1 BLOB_REQUESTS="$tmp/blob-requests"
+t "invalid child manifests prevent requests for image blobs" test ! -e "$tmp/blob-requests"
+t "image verifier accepts repeated descriptors with matching sizes" \
+  env BLOB_REQUESTS="$tmp/duplicate-requests" REGISTRY_LAYERS=duplicate REGISTRY_INDEX=single \
+    EXPECTED_PLATFORMS=linux/amd64 CURL="$registry" "$root/scripts/ci/verify-image.sh" getbusbar/busbar fixture 1 0
+t "image verifier downloads a repeated layer only once" \
+  test "$(grep -Fc "$amd_layer" "$tmp/duplicate-requests")" -eq 1
+t "image verifier rejects a negative child descriptor size" \
+  expect_registry_failure 200/platform-mismatch REGISTRY_INDEX=both CHILD_SIZE_DELTA=-9999
 for manifest_mode in both single; do
   case "$manifest_mode" in
     both) expected=linux/amd64,linux/arm64; missing=$arm_layer; config=$arm_config ;;
@@ -444,7 +503,13 @@ for manifest_mode in both single; do
   printf '%s\n' "$out" > "$tmp/verify.log"
   t "image verifier rejects a config digest mismatch in $manifest_mode" test "$rc" -ne 0
   t "image verifier reports a config digest mismatch in $manifest_mode" has "$tmp/verify.log" "HTTP 200/blob-invalid"
-  for invalid in empty malformed unbounded; do
+  for override in CONFIG_SIZE_DELTA=1 LAYER_SIZE_DELTA=1 REGISTRY_LAYERS=conflicting-sizes; do
+    t "image verifier rejects $override with matching digests in $manifest_mode" \
+      expect_registry_failure 200/blob-invalid REGISTRY_INDEX="$manifest_mode" EXPECTED_PLATFORMS="$expected" "$override"
+  done
+  t "image verifier rejects a negative config size in $manifest_mode" \
+    expect_registry_failure 200/malformed-manifest REGISTRY_INDEX="$manifest_mode" EXPECTED_PLATFORMS="$expected" CONFIG_SIZE_DELTA=-9999
+  for invalid in empty malformed unbounded negative fractional string; do
     out=$(REGISTRY_LAYERS="$invalid" verify_registry "$expected" "$manifest_mode" 2>&1); rc=$?
     printf '%s\n' "$out" > "$tmp/verify.log"
     t "image verifier rejects $invalid layers in $manifest_mode" test "$rc" -ne 0
@@ -485,6 +550,21 @@ if command -v helm >/dev/null 2>&1; then
   t "e2e reports the arm64 layer digest mismatch" has "$tmp/publish.log" "HTTP 200/blob-invalid"
   t "e2e reports the default image verification failure" has "$tmp/publish.log" "default image verification failed"
   t "e2e arm64 layer GET failure prevents chart repository requests" test ! -e "$tmp/store/.requests"
+
+  for mismatch in child-digest child-size config-size layer-size; do
+    case "$mismatch" in
+      child-digest) mode=wrong-child-digest; override=CHILD_SIZE_DELTA=0; status=manifest-digest-or-size-mismatch ;;
+      child-size) mode=both; override=CHILD_SIZE_DELTA=1; status=manifest-digest-or-size-mismatch ;;
+      config-size) mode=both; override=CONFIG_SIZE_DELTA=1; status=blob-invalid ;;
+      layer-size) mode=both; override=LAYER_SIZE_DELTA=1; status=blob-invalid ;;
+    esac
+    out=$(publish VERIFY_IMAGE_BIN= REGISTRY="$registry" REGISTRY_INDEX="$mode" \
+      "$override" PATH="$tmp/no-wait:$PATH"); rc=$?
+    printf '%s\n' "$out" > "$tmp/publish.log"
+    t "e2e refuses publish on $mismatch mismatch" test "$rc" -ne 0
+    t "e2e reports verifier status for $mismatch mismatch" has "$tmp/publish.log" "HTTP 200/$status"
+    t "e2e $mismatch mismatch prevents chart repository requests" test ! -e "$tmp/store/.requests"
+  done
 
   for manifest_mode in both single; do
     case "$manifest_mode" in

@@ -120,6 +120,12 @@ tests:
       upgrade: true
     kubernetesProvider:
       scheme:
+        "coordination.k8s.io/v1/Lease": &handoff-lease-type
+          gvr:
+            group: coordination.k8s.io
+            version: v1
+            resource: leases
+          namespaced: true
         "apps/v1/Deployment":
           gvr:
             group: apps
@@ -143,6 +149,7 @@ tests:
     release: *handoff-release
     kubernetesProvider:
       scheme: &handoff-scheme
+        "coordination.k8s.io/v1/Lease": *handoff-lease-type
         "apps/v1/Deployment":
           gvr:
             group: apps
@@ -244,6 +251,7 @@ tests:
       governance.statefulSetNameOverride: existing-governance
     kubernetesProvider:
       scheme:
+        "coordination.k8s.io/v1/Lease": *handoff-lease-type
         "apps/v1/StatefulSet":
           gvr:
             group: apps
@@ -361,3 +369,67 @@ tests:
       - equal:
           path: spec.volumeClaimTemplates[0].metadata.name
           value: governance-data
+  - it: blocks a live upgrade during a locked rollback
+    template: statefulset.yaml
+    release: *handoff-release
+    kubernetesProvider:
+      scheme: *handoff-scheme
+      objects:
+        - apiVersion: coordination.k8s.io/v1
+          kind: Lease
+          metadata:
+            name: handoff-handoff
+            namespace: handoff-test
+            annotations:
+              busbar.dev/handoff-operation: rollback
+    asserts:
+      - failedTemplate:
+          errorPattern: upgrade blocked by handoff Lease handoff-handoff
+  - it: blocks a paused live upgrade when the handoff Lease has no operation
+    template: deployment.yaml
+    release: *handoff-release
+    set:
+      governance.enabled: false
+      governance.workloadPaused: true
+    kubernetesProvider:
+      scheme: *handoff-scheme
+      objects:
+        - apiVersion: coordination.k8s.io/v1
+          kind: Lease
+          metadata:
+            name: handoff-handoff
+            namespace: handoff-test
+    asserts:
+      - failedTemplate:
+          errorPattern: upgrade blocked by handoff Lease handoff-handoff
+  - it: resumes the governance workload during a locked upgrade
+    template: statefulset.yaml
+    release: *handoff-release
+    kubernetesProvider:
+      scheme: *handoff-scheme
+      objects:
+        - apiVersion: coordination.k8s.io/v1
+          kind: Lease
+          metadata:
+            name: handoff-handoff
+            namespace: handoff-test
+            annotations:
+              busbar.dev/handoff-operation: upgrade
+        - apiVersion: apps/v1
+          kind: Deployment
+          metadata:
+            name: unrelated
+            namespace: other-namespace
+        - apiVersion: apps/v1
+          kind: StatefulSet
+          metadata:
+            name: unrelated
+            namespace: other-namespace
+        - apiVersion: v1
+          kind: Pod
+          metadata:
+            name: unrelated
+            namespace: other-namespace
+    asserts:
+      - hasDocuments:
+          count: 1

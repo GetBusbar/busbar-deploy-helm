@@ -34,51 +34,94 @@ request() {
   "${CURL:-curl}" --disable --connect-timeout 10 --max-time 30 -sS "$@"
 }
 
-verify_config_digest() {
-  local digest="$1" config="$2" sum
-  sum=$(shasum -a 256 < "$config") && [ "sha256:${sum%% *}" = "$digest" ]
+matches_file_descriptor() {
+  local file="$1" digest="$2" size="$3" sum count
+  sum=$(shasum -a 256 < "$file") && count=$(wc -c < "$file") &&
+    [ "sha256:${sum%% *}" = "$digest" ] && [ "${count//[[:space:]]/}" = "$size" ]
 }
 
-# The optional fourth argument is a config digest already fetched for platform detection.
+# Use one download per layer and keep only the digest and byte count on disk.
+verify_layer() {
+  local url="$1" work="$2" digest="$3" size="$4" count_pid count sum
+  wc -c < "$work/layer.fifo" > "$work/layer.size" &
+  count_pid=$!
+  if ! request --fail --location --max-time 120 -H "@$work/auth" "$url/blobs/$digest" \
+    | tee "$work/layer.fifo" | shasum -a 256 > "$work/layer.sha256"; then
+    # If tee failed before opening the FIFO, the reader may still be waiting.
+    kill "$count_pid" 2>/dev/null || :
+    wait "$count_pid" 2>/dev/null || :
+    printf '%s' '200/blob-missing'
+    return 1
+  fi
+  if ! wait "$count_pid" || ! read -r count < "$work/layer.size" ||
+    ! read -r sum _ < "$work/layer.sha256" ||
+    [ "sha256:$sum" != "$digest" ] || [ "$count" != "$size" ]; then
+    printf '%s' '200/blob-invalid'
+    return 1
+  fi
+}
+
+# Validate every descriptor before downloading blobs, preserving distinct sizes
+# for the same digest. The config is the first row for platform detection.
 verify_manifest_blobs() {
-  local manifest="$1" url="$2" auth="$3" fetched_config="${4:-}"
-  local blobs blob_digest sum
-  if ! blobs=$(jq -er --arg fetched "$fetched_config" '
+  local manifest="$1" url="$2" work="$3" expected="$4"
+  local blobs config_digest config_size digest size status
+  if ! blobs=$(jq -er '
     def digest_ok: type == "string" and length == 71 and test("^sha256:[a-f0-9]{64}$");
-    select(.schemaVersion == 2 and (.config.digest | digest_ok))
-    | select(.layers | type == "array" and length > 0 and all(.[]; .digest | digest_ok))
-    | [.config.digest, .layers[].digest] | unique
-    | select(length <= 256)
-    | map(select(. != $fetched)) | join("\n")
+    def size_ok: type == "number" and . == floor and . >= 0;
+    def descriptor_ok: (.digest | digest_ok) and (.size | size_ok);
+    def pair: [.digest, (.size | floor)];
+    select(.schemaVersion == 2 and (.config | descriptor_ok))
+    | select(.layers | type == "array" and length > 0 and all(.[]; descriptor_ok))
+    | [(.config | pair), (.layers[] | pair)] as $pairs
+    | ($pairs | unique) as $unique
+    | select($unique | length <= 256)
+    | if any($unique | group_by(.[0])[]; length > 1) then "conflicting-sizes"
+      else ($pairs[0], ($unique[] | select(. != $pairs[0])) | @tsv)
+      end
   ' "$manifest"); then
     printf '%s' '200/malformed-manifest'
     return 1
   fi
-  [ -n "$blobs" ] || return 0
-  while IFS= read -r blob_digest; do
-    # pipefail preserves a failed transfer even if shasum reads and hashes bytes.
-    if ! sum=$(request --fail --location --max-time 120 -H "@$auth" "$url/blobs/$blob_digest" \
-      | shasum -a 256); then
-      printf '%s' '200/blob-missing'
+  if [ "$blobs" = conflicting-sizes ]; then
+    printf '%s' '200/blob-invalid'
+    return 1
+  fi
+  {
+    IFS=$'\t' read -r config_digest config_size
+    status="$(request --fail --location -o "$work/config" -w '%{http_code}' \
+      -H "@$work/auth" "$url/blobs/$config_digest")" || status=000
+    if [ "$status" != 200 ]; then
+      printf '200/blob-missing/%s' "$status"
       return 1
     fi
-    if [ "sha256:${sum%% *}" != "$blob_digest" ]; then
+    if ! matches_file_descriptor "$work/config" "$config_digest" "$config_size"; then
       printf '%s' '200/blob-invalid'
       return 1
     fi
-  done <<< "$blobs"
+    if ! jq -e --arg expected "$expected" '
+      "\(.os)/\(.architecture)" as $actual
+      | $expected | split(",") | all(. == $actual)
+    ' "$work/config" >/dev/null; then
+      printf '%s' '200/platform-mismatch'
+      return 1
+    fi
+    while IFS=$'\t' read -r digest size; do
+      verify_layer "$url" "$work" "$digest" "$size" || return 1
+    done
+  } <<< "$blobs"
 }
 
 # Fetch with the same anonymous pull credentials available to chart users.
 manifest_status() (
-  local repo="$1" tag="$2" token work status digest children child_status blob_status
-  local platform config_digest
+  local repo="$1" tag="$2" token work status digest size children child_status blob_status platform
   local url="https://registry-1.docker.io/v2/$repo"
   token="$(request --fail \
     "https://auth.docker.io/token?service=registry.docker.io&scope=repository:${repo}:pull" \
     | jq -er '.token | strings | select(test("^[A-Za-z0-9._~+/=-]+$"))')" || return 1
   work="$(mktemp -d)" || return 1
   trap 'rm -rf "$work"' EXIT
+  mkfifo "$work/layer.fifo" || return 1
   printf 'Authorization: Bearer %s\n' "$token" > "$work/auth" || return 1
   status="$(request -o "$work/manifest" -w '%{http_code}' \
     -H "@$work/auth" -H "Accept: ${ACCEPT}" "$url/manifests/$tag")" || return 1
@@ -90,39 +133,25 @@ manifest_status() (
            | select(.mediaType == "application/vnd.oci.image.manifest.v1+json"
                     or .mediaType == "application/vnd.docker.distribution.manifest.v2+json")
            | select(.digest | strings | length == 71 and test("^sha256:[a-f0-9]{64}$"))
-           | {digest, platform: "\(.platform.os)/\(.platform.architecture)"}] as $actual
+           | {digest, size, platform: "\(.platform.os)/\(.platform.architecture)"}] as $actual
         | [($expected | split(",") | unique[]) as $platform
            | first($actual[] | select(.platform == $platform)) // null]
         | select(all(.[]; . != null))
-        | .[] | [.platform, .digest] | @tsv
+        | .[] | [.platform, .digest, (.size | if type == "number" and . == floor and . >= 0
+                      then floor else error("invalid child manifest size") end)] | @tsv
       ' "$work/manifest"); then
-        while IFS=$'\t' read -r platform digest; do
+        while IFS=$'\t' read -r platform digest size; do
           child_status="$(request -o "$work/child_manifest" -w '%{http_code}' \
             -H "@$work/auth" -H "Accept: ${ACCEPT}" "$url/manifests/$digest")" || return 1
           if [ "$child_status" != 200 ]; then
             status="200/child-missing/$child_status"
             break
           fi
-          if ! config_digest=$(jq -er 'select(.schemaVersion == 2)
-            | .config.digest | strings | select(length == 71 and test("^sha256:[a-f0-9]{64}$"))' "$work/child_manifest"); then
-            status=200/malformed-manifest
+          if ! matches_file_descriptor "$work/child_manifest" "$digest" "$size"; then
+            status=200/manifest-digest-or-size-mismatch
             break
           fi
-          blob_status="$(request --fail --location -o "$work/child_config" -w '%{http_code}' \
-            -H "@$work/auth" "$url/blobs/$config_digest")" || blob_status=000
-          if [ "$blob_status" != 200 ]; then
-            status="200/blob-missing/$blob_status"
-            break
-          fi
-          if ! verify_config_digest "$config_digest" "$work/child_config"; then
-            status=200/blob-invalid
-            break
-          fi
-          if ! jq -e --arg expected "$platform" '"\(.os)/\(.architecture)" == $expected' "$work/child_config" >/dev/null; then
-            status=200/platform-mismatch
-            break
-          fi
-          if ! blob_status=$(verify_manifest_blobs "$work/child_manifest" "$url" "$work/auth" "$config_digest"); then
+          if ! blob_status=$(verify_manifest_blobs "$work/child_manifest" "$url" "$work" "$platform"); then
             status=$blob_status
             break
           fi
@@ -130,27 +159,8 @@ manifest_status() (
       else
         status=200/platform-mismatch
       fi
-    else
-      digest=$(jq -er 'select(.schemaVersion == 2)
-        | .config.digest | strings | select(length == 71 and test("^sha256:[a-f0-9]{64}$"))' "$work/manifest") || {
-        printf '%s' '200/malformed-manifest'
-        return
-      }
-      # A single manifest carries its platform in the referenced image config.
-      blob_status="$(request --fail --location -o "$work/config" -w '%{http_code}' \
-        -H "@$work/auth" "$url/blobs/$digest")" || blob_status=000
-      if [ "$blob_status" != 200 ]; then
-        status="200/blob-missing/$blob_status"
-      elif ! verify_config_digest "$digest" "$work/config"; then
-        status=200/blob-invalid
-      elif ! jq -e --arg expected "$platforms" '
-        "\(.os)/\(.architecture)" as $actual
-        | $expected | split(",") | all(. == $actual)
-      ' "$work/config" >/dev/null; then
-        status=200/platform-mismatch
-      elif ! blob_status=$(verify_manifest_blobs "$work/manifest" "$url" "$work/auth" "$digest"); then
-        status=$blob_status
-      fi
+    elif ! blob_status=$(verify_manifest_blobs "$work/manifest" "$url" "$work" "$platforms"); then
+      status=$blob_status
     fi
   fi
   printf '%s' "$status"

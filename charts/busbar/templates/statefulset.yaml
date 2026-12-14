@@ -1,5 +1,6 @@
-{{- if and .Values.governance.enabled (not .Values.governance.workloadPaused) -}}
+{{- if .Values.governance.enabled -}}
 {{- include "busbar.validateHandoff" . -}}
+{{- if not .Values.governance.workloadPaused -}}
 apiVersion: apps/v1
 kind: StatefulSet
 metadata:
@@ -31,4 +32,5 @@ spec:
         resources:
           requests:
             storage: {{ .Values.governance.persistence.size }}
+{{- end }}
 {{- end }}

@@ -275,9 +275,17 @@ so a longer name renders but never creates a pod.
 {{- printf "%s-tls" (include "busbar.serviceName" (dict "root" . "suffix" "-admin")) -}}
 {{- end -}}
 
-{{/* Block a live handoff while the outgoing controller or its pods still exist. */}}
+{{/* Block upgrades during rollback and check quiescence before creating a workload. */}}
 {{- define "busbar.validateHandoff" -}}
-{{- if and .Release.IsUpgrade (not .Values.governance.workloadPaused) -}}
+{{- if .Release.IsUpgrade -}}
+{{- $leaseName := printf "handoff-%s" .Release.Name -}}
+{{- with lookup "coordination.k8s.io/v1" "Lease" .Release.Namespace $leaseName -}}
+{{- $annotations := .metadata.annotations | default dict -}}
+{{- if ne (get $annotations "busbar.dev/handoff-operation") "upgrade" -}}
+{{- fail (printf "upgrade blocked by handoff Lease %s: its operation must be upgrade" $leaseName) -}}
+{{- end -}}
+{{- end -}}
+{{- if not .Values.governance.workloadPaused -}}
 {{- $deployment := include "busbar.fullname" . -}}
 {{- $statefulSet := include "busbar.statefulSetName" . -}}
 {{- $governance := .Values.governance.enabled -}}
@@ -299,6 +307,7 @@ so a longer name renders but never creates a pod.
 {{- /* Existing workload pods carry both selector labels. The Helm test pod carries only the instance label. */ -}}
 {{- if and (eq (get $labels "app.kubernetes.io/instance") $.Release.Name) (hasKey $labels "app.kubernetes.io/name") -}}
 {{- fail (printf "workload handoff requires deletion of outgoing pod %s before continuing" .metadata.name) -}}
+{{- end -}}
 {{- end -}}
 {{- end -}}
 {{- end -}}
