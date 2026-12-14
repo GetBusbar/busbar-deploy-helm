@@ -18,6 +18,7 @@
 
 use std::ffi::OsStr;
 use std::fs::OpenOptions;
+use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process;
 
@@ -349,7 +350,8 @@ fn bump(target: &Path, candidate: &str) {
         let _ = std::fs::remove_file(&tmp);
         fail(&format!("could not replace {path}: {e}"));
     }
-    println!(
+    let _ = writeln!(
+        std::io::stdout(),
         "chart version {major}.{minor}.{patch} -> {new_version}, \
          appVersion {current_app_version} -> {candidate}"
     );

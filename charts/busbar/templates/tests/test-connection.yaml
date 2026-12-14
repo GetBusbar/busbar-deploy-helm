@@ -10,7 +10,9 @@ metadata:
     app.kubernetes.io/managed-by: {{ .Release.Service | quote }}
   annotations:
     "helm.sh/hook": test
-    "helm.sh/hook-delete-policy": before-hook-creation,hook-succeeded
+    # Omit before-hook-creation so a concurrent `helm test` fails with AlreadyExists
+    # instead of deleting an in-flight probe Pod (which Helm treats as watch completion).
+    "helm.sh/hook-delete-policy": hook-succeeded
 spec:
   activeDeadlineSeconds: 90
   automountServiceAccountToken: false

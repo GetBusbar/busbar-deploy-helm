@@ -20,7 +20,7 @@
 {{- else -}}
 {{- fail "podDisruptionBudget.minAvailable must be a non-negative integer or a percentage from 0% to 100%" -}}
 {{- end -}}
-{{- if ge $required $replicas -}}
+{{- if and (gt $replicas 0) (ge $required $replicas) -}}
 {{- fail (printf "podDisruptionBudget.minAvailable (%s) must be less than the effective replica count (%d) after rounding to %d pods so voluntary node drains are possible" $minStr $replicas $required) -}}
 {{- end -}}
 apiVersion: policy/v1
