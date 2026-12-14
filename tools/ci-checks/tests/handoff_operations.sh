@@ -17,18 +17,24 @@ if [[ ${REQUIRE_KUBECONFIG:-0} == 1 ]]; then
   [[ $1 == --kubeconfig && $2 == "$TARGET_KUBECONFIG" ]] || exit 2
   shift 2
 fi
-[[ $1 == --namespace && $2 == handoff-test && $3 == "--request-timeout=${EXPECTED_REQUEST_TIMEOUT:-30s}" ]] || exit 2
+[[ $1 == --namespace && $2 == "${EXPECTED_NAMESPACE:-handoff-test}" && $3 == "--request-timeout=${EXPECTED_REQUEST_TIMEOUT:-30s}" ]] || exit 2
 shift 3
 case "$1" in
   create)
     [[ $# == 3 && $2 == -f && $3 == - ]] || exit 2
     manifest=$(cat)
-    [[ $manifest == *'apiVersion: coordination.k8s.io/v1'* &&
-       $manifest == *'kind: Lease'* &&
-       $manifest == *'name: handoff-team.prod'* &&
-       $manifest == *'namespace: handoff-test'* &&
-       $manifest == *"busbar.dev/handoff-operation: $EXPECTED_OPERATION"* &&
-       $manifest == *"holderIdentity: \"$EXPECTED_OPERATION-"* ]] || exit 2
+    ruby -ryaml -e '
+      lease = YAML.safe_load(STDIN.read)
+      metadata = lease.fetch("metadata")
+      namespace = metadata.fetch("namespace")
+      operation = ENV.fetch("EXPECTED_OPERATION")
+      abort "unexpected Lease" unless
+        lease["apiVersion"] == "coordination.k8s.io/v1" && lease["kind"] == "Lease" &&
+        metadata["name"] == "handoff-team.prod" &&
+        namespace.is_a?(String) && namespace == ENV.fetch("EXPECTED_NAMESPACE", "handoff-test") &&
+        metadata.fetch("annotations")["busbar.dev/handoff-operation"] == operation &&
+        lease.fetch("spec").fetch("holderIdentity").start_with?("#{operation}-")
+    ' <<< "$manifest"
     printf 'create %s\n' "$EXPECTED_OPERATION" >> events
     if ! mkdir lease 2>/dev/null; then
       printf '%s\n' "$manifest" > rejected-lease
@@ -89,6 +95,9 @@ expect_events() {
   printf '%s\n' "$@" > "$work/expected"
   diff -u "$work/expected" "$work/events"
 }
+
+namespace=true EXPECTED_NAMESPACE=true run_handoff rollback 7
+expect_events 'create rollback' preflight 'helm rollback' delete
 
 for operation in rollback upgrade; do
   destination=$chart

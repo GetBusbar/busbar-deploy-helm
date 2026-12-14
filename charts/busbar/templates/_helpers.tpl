@@ -23,7 +23,7 @@ Truncated at 63 chars because some Kubernetes name fields are limited.
 {{- end }}
 
 {{- define "busbar.fullname" -}}
-{{- include "busbar.fullnameUntruncated" . | trunc 63 | trimSuffix "-" -}}
+{{- regexReplaceAll "[-.]+$" (include "busbar.fullnameUntruncated" . | trunc 63) "" -}}
 {{- end }}
 
 {{/*

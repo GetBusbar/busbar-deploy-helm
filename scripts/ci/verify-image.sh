@@ -40,44 +40,80 @@ matches_file_descriptor() {
     [ "sha256:${sum%% *}" = "$digest" ] && [ "${count//[[:space:]]/}" = "$size" ]
 }
 
-# Use one download per layer and keep only the digest and byte count on disk.
+# Stream the stored bytes once. Compressed layers also feed the DiffID hash.
 verify_layer() {
-  local url="$1" work="$2" digest="$3" size="$4" count_pid count sum
+  local url="$1" work="$2" digest="$3" size="$4" media_type="$5"
+  local count_pid diff_pid= count sum decompressor= invalid=0
+  local -a fifos=("$work/layer.fifo")
+  case "$media_type" in
+    application/vnd.oci.image.layer.v1.tar|application/vnd.docker.image.rootfs.diff.tar) ;;
+    application/vnd.oci.image.layer.v1.tar+gzip|application/vnd.docker.image.rootfs.diff.tar.gzip)
+      decompressor=gzip ;;
+    application/vnd.oci.image.layer.v1.tar+zstd)
+      decompressor=zstd ;;
+    *)
+      printf '%s' '200/unsupported-layer-media-type'
+      return 1 ;;
+  esac
+  if [ -n "$decompressor" ]; then
+    if ! command -v "$decompressor" >/dev/null; then
+      printf '%s' '200/unsupported-layer-compression'
+      return 1
+    fi
+    fifos+=("$work/diffid.fifo")
+    (
+      if ! "$decompressor" -dc | shasum -a 256 > "$work/layer.diffid"; then
+        # Drain the FIFO so invalid compressed bytes do not interrupt the transfer.
+        cat >/dev/null
+        exit 1
+      fi
+    ) < "$work/diffid.fifo" &
+    diff_pid=$!
+  fi
   wc -c < "$work/layer.fifo" > "$work/layer.size" &
   count_pid=$!
   if ! request --fail --location --max-time 120 -H "@$work/auth" "$url/blobs/$digest" \
-    | tee "$work/layer.fifo" | shasum -a 256 > "$work/layer.sha256"; then
-    # If tee failed before opening the FIFO, the reader may still be waiting.
-    kill "$count_pid" 2>/dev/null || :
+    | tee "${fifos[@]}" | shasum -a 256 > "$work/layer.sha256"; then
+    # If tee failed before opening a FIFO, its reader may still be waiting.
+    kill "$count_pid" ${diff_pid:+"$diff_pid"} 2>/dev/null || :
     wait "$count_pid" 2>/dev/null || :
+    if [ -n "$diff_pid" ]; then wait "$diff_pid" 2>/dev/null || :; fi
     printf '%s' '200/blob-missing'
     return 1
   fi
-  if ! wait "$count_pid" || ! read -r count < "$work/layer.size" ||
+  wait "$count_pid" || invalid=1
+  if [ -n "$diff_pid" ]; then wait "$diff_pid" || invalid=1; fi
+  if [ "$invalid" = 1 ] || ! read -r count < "$work/layer.size" ||
     ! read -r sum _ < "$work/layer.sha256" ||
     [ "sha256:$sum" != "$digest" ] || [ "$count" != "$size" ]; then
     printf '%s' '200/blob-invalid'
     return 1
   fi
+  if [ -n "$diff_pid" ] && ! read -r sum _ < "$work/layer.diffid"; then
+    printf '%s' '200/blob-invalid'
+    return 1
+  fi
+  printf 'sha256:%s' "$sum"
 }
 
-# Validate every descriptor before downloading blobs, preserving distinct sizes
-# for the same digest. Emit the original layer count before deduplicating downloads.
+# Validate descriptors and reject conflicting sizes before downloading blobs.
 verify_manifest_blobs() {
   local manifest="$1" url="$2" work="$3" expected="$4"
   local blobs layer_count config_digest config_size digest size status verified_size
+  local layers media_type expected_diff_id cached actual_diff_id
   if ! blobs=$(jq -er '
     def digest_ok: type == "string" and length == 71 and test("^sha256:[a-f0-9]{64}$");
     def size_ok: type == "number" and . == floor and . >= 0;
     def descriptor_ok: (.digest | digest_ok) and (.size | size_ok);
     def pair: [.digest, (.size | floor)];
     select(.schemaVersion == 2 and (.config | descriptor_ok))
-    | select(.layers | type == "array" and length > 0 and all(.[]; descriptor_ok))
+    | select(.layers | type == "array" and length > 0
+        and all(.[]; descriptor_ok and (.mediaType | type == "string" and length > 0)))
     | [(.config | pair), (.layers[] | pair)] as $pairs
     | ($pairs | unique) as $unique
     | select($unique | length <= 256)
     | if any($unique | group_by(.[0])[]; length > 1) then "conflicting-sizes"
-      else (.layers | length), ($pairs[0], ($unique[] | select(. != $pairs[0])) | @tsv)
+      else (.layers | length), ($pairs[0] | @tsv)
       end
   ' "$manifest"); then
     printf '%s' '200/malformed-manifest'
@@ -124,18 +160,40 @@ verify_manifest_blobs() {
     if [ -z "$verified_size" ]; then
       printf '%s\t%s\n' "$config_digest" "$config_size" >> "$work/verified_blobs" || return 1
     fi
-    while IFS=$'\t' read -r digest size; do
+    # Keep every occurrence in manifest order, including repeated descriptors.
+    if ! layers=$(jq -er --slurpfile config "$work/config" '
+      .layers | to_entries[]
+      | [.value.digest, (.value.size | floor), .value.mediaType,
+         $config[0].rootfs.diff_ids[.key]] | @tsv
+    ' "$manifest"); then
+      printf '%s' '200/malformed-manifest'
+      return 1
+    fi
+    while IFS=$'\t' read -r digest size media_type expected_diff_id; do
       verified_size=$(awk -v digest="$digest" '$1 == digest { print $2; exit }' "$work/verified_blobs") || return 1
-      if [ -n "$verified_size" ]; then
-        if [ "$verified_size" != "$size" ]; then
+      if [ -n "$verified_size" ] && [ "$verified_size" != "$size" ]; then
+        printf '%s' '200/blob-invalid'
+        return 1
+      fi
+      cached=$(awk -v digest="$digest" '$1 == digest && NF == 4 { print $3, $4; exit }' "$work/verified_blobs") || return 1
+      if [ -n "$cached" ]; then
+        if [ "${cached%% *}" != "$media_type" ]; then
           printf '%s' '200/blob-invalid'
           return 1
         fi
-        continue
+        actual_diff_id=${cached#* }
+      elif ! actual_diff_id=$(verify_layer "$url" "$work" "$digest" "$size" "$media_type"); then
+        printf '%s' "$actual_diff_id"
+        return 1
       fi
-      verify_layer "$url" "$work" "$digest" "$size" || return 1
-      printf '%s\t%s\n' "$digest" "$size" >> "$work/verified_blobs" || return 1
-    done
+      if [ "$actual_diff_id" != "$expected_diff_id" ]; then
+        printf '%s' '200/diffid-mismatch'
+        return 1
+      fi
+      if [ -z "$cached" ]; then
+        printf '%s\t%s\t%s\t%s\n' "$digest" "$size" "$media_type" "$actual_diff_id" >> "$work/verified_blobs" || return 1
+      fi
+    done <<< "$layers"
   } <<< "$blobs"
 }
 
@@ -148,7 +206,7 @@ manifest_status() (
     | jq -er '.token | strings | select(test("^[A-Za-z0-9._~+/=-]+$"))')" || return 1
   work="$(mktemp -d)" || return 1
   trap 'rm -rf "$work"' EXIT
-  mkfifo "$work/layer.fifo" || return 1
+  mkfifo "$work/layer.fifo" "$work/diffid.fifo" || return 1
   # Share verified descriptors across child manifests for this attempt.
   : > "$work/verified_blobs" || return 1
   printf 'Authorization: Bearer %s\n' "$token" > "$work/auth" || return 1
