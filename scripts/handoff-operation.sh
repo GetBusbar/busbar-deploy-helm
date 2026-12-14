@@ -51,6 +51,7 @@ if ! [[ ${#namespace} -le 63 && $namespace =~ ^$label$ && ${#release} -le 53 && 
 fi
 
 kubectl_bin=${KUBECTL:-kubectl}
+helm_bin=${HELM:-helm}
 request_timeout=${KUBECTL_REQUEST_TIMEOUT:-30s}
 [[ $request_timeout =~ ^[1-9][0-9]*[smh]$ ]] || request_timeout=30s
 kube_args+=(--namespace "$namespace" "--request-timeout=$request_timeout")
@@ -58,12 +59,82 @@ lease="handoff-$release"
 holder_id="$operation-$$-$RANDOM-$RANDOM"
 acquired=0
 interrupted=0
+
+chart_supports_handoff_holder() {
+  local schema= listing member values arg result
+  local has_schema=0
+  local -a chart_flags=()
+  if [[ -d $destination && -f $destination/values.schema.json ]]; then
+    schema=$(cat "$destination/values.schema.json") || return 2
+    has_schema=1
+  elif [[ -f $destination && ( $destination == *.tgz || $destination == *.tar.gz ) ]]; then
+    listing=$(tar -tzf "$destination") || return 2
+    while IFS= read -r member; do
+      if [[ $member =~ ^(\./)?[^/]+/values\.schema\.json$ ]]; then
+        schema=$(tar -xOzf "$destination" "$member") || return 2
+        has_schema=1
+        break
+      fi
+    done <<< "$listing"
+  fi
+  if [[ $has_schema == 1 ]]; then
+    local supported
+    supported=$(jq -rs '
+      if length == 1 and (.[0] | type == "object") then
+        .[0].properties.governance.properties // {} | has("handoffHolder")
+      else error("expected one chart schema object") end
+    ' <<< "$schema") || return 2
+    [[ $supported == true ]]
+    return
+  fi
+
+  while (( $# )); do
+    arg=$1
+    shift
+    case "${arg%%=*}" in
+      --) break ;;
+      --devel|--insecure-skip-tls-verify|--plain-http|--pass-credentials|--verify|--prov)
+        chart_flags+=("$arg") ;;
+      --repo|--version|--ca-file|--cert-file|--key-file|--username|--password|--keyring|--registry-config|--repository-config|--repository-cache)
+        chart_flags+=("$arg")
+        if [[ $arg != *=* ]]; then
+          [[ $# -gt 0 ]] || return 2
+          chart_flags+=("$1")
+          shift
+        fi ;;
+    esac
+  done
+  values=$("$helm_bin" show values "$destination" ${chart_flags[@]+"${chart_flags[@]}"}) || return 2
+  result=$(ruby -ryaml -rdate -e '
+    doc = YAML.safe_load(STDIN.read, permitted_classes: [Date, Time])
+    puts(doc.is_a?(Hash) && doc["governance"].is_a?(Hash) && doc["governance"].key?("handoffHolder"))
+  ' <<< "$values") || return 2
+  [[ $result == true ]]
+}
+
+if [[ $operation == upgrade ]]; then
+  if chart_supports_handoff_holder "$@"; then
+    # Helm merges literal values after the other --set variants.
+    set -- "$@" --set-literal "governance.handoffHolder=$holder_id" --set-string "governance.handoffHolder=$holder_id"
+  elif [[ $? != 1 ]]; then
+    echo "handoff upgrade: could not inspect governance.handoffHolder support in chart '$destination'" >&2
+    exit 1
+  fi
+fi
+
+for verb in create get delete; do
+  if ! allowed=$("$kubectl_bin" "${kube_args[@]}" auth can-i "$verb" leases.coordination.k8s.io) || [[ $allowed != yes ]]; then
+    echo "handoff $operation: grant '$verb' on leases.coordination.k8s.io in namespace '$namespace' (context '${target[1]}') before retrying" >&2
+    exit 1
+  fi
+done
+
 get_lease() {
   "$kubectl_bin" "${kube_args[@]}" get leases.coordination.k8s.io "$lease" -o json
 }
 
 release_lease() {
-  local status=$? delete_options
+  local status=$? delete_options cleanup_error=
   trap '' HUP INT TERM
   if [[ $acquired == 1 ]]; then
     # Bind the delete to the exact Lease revision whose holder we checked.
@@ -73,10 +144,14 @@ release_lease() {
       | select((.uid // "") != "" and (.resourceVersion // "") != "")
       | {apiVersion: "v1", kind: "DeleteOptions", preconditions: {uid, resourceVersion}}
     '); then
-      echo "handoff $operation: warning: leaving Lease '$lease' in namespace '$namespace' because ownership could not be confirmed (context '${target[1]}', holder '$holder_id')" >&2
+      cleanup_error="could not confirm ownership of"
     elif ! "$kubectl_bin" "${kube_args[@]}" delete --raw \
       "/apis/coordination.k8s.io/v1/namespaces/$namespace/leases/$lease" -f - >/dev/null <<< "$delete_options"; then
-      echo "handoff $operation: warning: could not delete Lease '$lease' in namespace '$namespace' (context '${target[1]}', holder '$holder_id')" >&2
+      cleanup_error="could not delete"
+    fi
+    if [[ -n $cleanup_error ]]; then
+      echo "handoff $operation: $cleanup_error Lease '$lease' in namespace '$namespace' (context '${target[1]}', holder '$holder_id'). Check the Lease manually and delete it only after confirming its recorded holder has stopped." >&2
+      [[ $status != 0 ]] || status=1
     fi
   fi
   exit "$status"
@@ -115,9 +190,4 @@ if [[ $interrupted != 0 ]]; then
 fi
 
 "$script_dir/handoff-preflight.sh" "${target[@]}" "$namespace" "$release"
-if [[ $operation == upgrade ]]; then
-  # Helm merges literal values after the other --set variants, regardless of
-  # flag order. Supply the holder last in both groups.
-  set -- "$@" --set-literal "governance.handoffHolder=$holder_id" --set-string "governance.handoffHolder=$holder_id"
-fi
-"${HELM:-helm}" "$operation" "$release" "$destination" --namespace "$namespace" "${target[@]}" "$@"
+"$helm_bin" "$operation" "$release" "$destination" --namespace "$namespace" "${target[@]}" "$@"

@@ -56,16 +56,55 @@ layer_format() {
 
 verify_tar_stream() {
   ruby -e '
+    def read_exact(length)
+      bytes = STDIN.read(length)
+      exit 1 unless bytes && bytes.bytesize == length
+      bytes
+    end
+
+    def pax_size(payload)
+      offset = 0
+      size = nil
+      while offset < payload.bytesize
+        space = payload.index(" ", offset)
+        exit 1 unless space && space - offset <= 7
+        digits = payload.byteslice(offset, space - offset)
+        exit 1 unless digits.match?(/\A[1-9][0-9]*\z/)
+        length = digits.to_i
+        limit = offset + length
+        exit 1 unless length >= digits.bytesize + 3 && limit <= payload.bytesize
+        exit 1 unless payload.getbyte(limit - 1) == 10
+
+        record = payload.byteslice(space + 1, limit - space - 2)
+        key, separator, value = record.partition("=")
+        exit 1 if separator.empty? || key.empty? || key.include?("\0")
+        exit 1 unless key.force_encoding(Encoding::UTF_8).valid_encoding?
+        if key == "size"
+          exit 1 unless value.match?(/\A[0-9]+\z/)
+          digits = value.sub(/\A0+/, "")
+          exit 1 if digits.bytesize > 19
+          size = digits.to_i
+          exit 1 if size > (1 << 63) - 1
+        end
+        offset = limit
+      end
+      size
+    end
+
     STDIN.binmode
     zero = "\0" * 512
     typeflags = "\00001234567gxLKSDMNV"
     octal = /\A[ ]*([0-7]+)[\x00 ]*\z/
     entries = false
     zero_blocks = 0
+    pending_metadata = false
+    global_size = nil
+    file_size = nil
     begin
       while (header = STDIN.read(512))
         exit 1 unless header.bytesize == 512
         if header == zero
+          exit 1 if pending_metadata
           zero_blocks += 1
           next
         end
@@ -77,7 +116,8 @@ verify_tar_stream() {
         unsigned = header.bytes.sum
         signed = header.unpack("c*").sum
         exit 1 unless [unsigned, signed].include?(checksum[1].to_i(8))
-        exit 1 unless typeflags.include?(header.byteslice(156, 1))
+        type = header.byteslice(156, 1)
+        exit 1 unless typeflags.include?(type)
 
         size_field = header.byteslice(124, 12)
         if (size_field.getbyte(0) & 0x80) != 0
@@ -90,15 +130,33 @@ verify_tar_stream() {
           exit 1 unless size_match
           size = size_match[1].to_i(8)
         end
+        if ["x", "g", "L", "K"].include?(type)
+          exit 1 if size > 1_048_576
+          payload = read_exact(size)
+          read_exact(-size % 512)
+          case type
+          when "x"
+            file_size = pax_size(payload) || file_size
+          when "g"
+            global_size = pax_size(payload) || global_size
+          end
+          pending_metadata = true unless type == "g"
+          entries = true
+          next
+        end
+
+        size = file_size || global_size || size
         remaining = ((size + 511) / 512) * 512
         while remaining > 0
           length = [remaining, 65536].min
-          chunk = STDIN.read(length)
-          exit 1 unless chunk && chunk.bytesize == length
+          read_exact(length)
           remaining -= length
         end
+        file_size = nil
+        pending_metadata = false
         entries = true
       end
+      exit 1 if pending_metadata
       exit 1 unless entries || zero_blocks >= 2
     ensure
       # Keep the FIFO open until the producer finishes, even for invalid headers.
