@@ -21,9 +21,10 @@
   immutable, so `helm upgrade` to any newer chart was rejected. They now carry only the stable
   selector labels. For the one-time migration from before 0.4.0, confirm the PVC
   retention policy is `Retain` and keep the StatefulSet and claim template names.
-  Run `kubectl -n <namespace> delete statefulset <release-fullname> --cascade=foreground`
+  Run `kubectl --context <context> -n <namespace> delete statefulset <release-fullname> --cascade=foreground`
   or pause with `governance.workloadPaused=true` if the outgoing chart supports it.
-  Wait for the pod to terminate and confirm the PVC remains. Run the required
+  Wait for the pod to terminate and confirm the PVC remains with
+  `kubectl --context <context> -n <namespace> get pvc <claim-name>`. Run the required
   `scripts/handoff-preflight.sh --kube-context <context> <namespace> <release-name>`,
   then run `helm upgrade --kube-context <context> -n <namespace> <release-name> <chart>`
   with governance enabled and unpaused. The replacement mounts the existing PVC
@@ -32,9 +33,10 @@
   `scripts/handoff-preflight.sh --kube-context <context> <namespace> <release-name>`
   after removing the old workload and before running
   `helm rollback --kube-context <context> -n <namespace> <release-name> <revision>`.
-  With a custom kubeconfig, pass `--kube-context <context> --kubeconfig <path>`
-  with identical values to `scripts/handoff-preflight.sh`, `helm upgrade`, and
-  `helm rollback`.
+  Use the same context for all migration and recovery commands. Pass
+  `--context <context>` to every `kubectl` command and `--kube-context <context>`
+  to `scripts/handoff-preflight.sh`, `helm upgrade`, and `helm rollback`. With a
+  custom kubeconfig, pass `--kubeconfig <path>` with the same path to every command.
 - The governance StatefulSet name is capped at 52 characters, so the controller's
   `controller-revision-hash` pod label fits in 63. Longer names previously rendered but never
   created a pod.

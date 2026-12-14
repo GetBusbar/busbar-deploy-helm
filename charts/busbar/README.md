@@ -133,26 +133,24 @@ returning to an older chart. The handoff requires downtime.
    with the target chart version, target values, and
    `governance.workloadPaused=false` if the target supports the flag.
 
-Use the same `--kube-context <context>` for the preflight, every `helm upgrade`
-in the handoff, and any `helm rollback`. If you use a custom kubeconfig, pass the
-same path to each command:
+Use the same context for every handoff, migration, and recovery command. Pass
+`--context <context>` to every `kubectl` command and `--kube-context <context>`
+to the preflight and Helm commands. With a custom kubeconfig, pass
+`--kubeconfig <path>` with the same path to every command.
 
 ```text
+kubectl --context <context> --kubeconfig <path> -n <namespace> get pods
 scripts/handoff-preflight.sh --kube-context <context> --kubeconfig <path> <namespace> <release-name>
 helm upgrade --kube-context <context> --kubeconfig <path> -n <namespace> <release-name> <chart>
 helm rollback --kube-context <context> --kubeconfig <path> -n <namespace> <release-name> <revision>
 ```
 
-On a live, unpaused upgrade, the chart first checks the exact name of the opposite
-controller and rejects the upgrade during rendering if that controller exists.
-It then checks the exact name of the target controller. The Helm identity needs
-namespaced `get` on `deployments` and `statefulsets` in the `apps` API group.
-These permissions can use `resourceNames` scoped to the names from
-`busbar.fullname` and `busbar.statefulSetName`, respectively.
-
-When the target controller already exists, those two reads are sufficient. When
-it is absent, as on resume after a pause, the Helm identity also needs namespaced
-`list` on `pods` in the core API group. Rendering rejects the resume while a
+On a live, unpaused upgrade, the chart rejects rendering if any opposite-kind
+controller carries the release's selector labels, even if its name differs from
+the incoming values. It then checks the target controller by name and ownership.
+The Helm identity needs `list` on `deployments`, `statefulsets`, and `pods` in the
+release namespace, plus `get` on `deployments` and `statefulsets` for the target lookup.
+When no owned target controller exists, rendering rejects the resume while a
 workload pod with the release's selector labels still exists, including terminating
 pods and pods created by older chart versions. Fresh installs and paused upgrades
 skip the handoff lookups. The guard runs during rendering without lifecycle hooks.
@@ -171,23 +169,29 @@ mount the same PVC. If needed, set `governance.statefulSetNameOverride` to the
 existing name, provided it meets the chart's StatefulSet name limits. Verify the
 PVC retention policy is `Retain` (the Kubernetes default) before removing the
 controller. Delete the StatefulSet with
-`kubectl -n <namespace> delete statefulset <release-fullname> --cascade=foreground`,
+`kubectl --context <context> -n <namespace> delete statefulset <release-fullname> --cascade=foreground`,
 or use the pause in step 1 if the outgoing chart supports it. Wait for its pod to
-terminate, confirm the PVC still exists, and run the required preflight in step 2.
-Then run `helm upgrade` with governance enabled and the workload unpaused. The new
-pod mounts the existing PVC after the old writer has exited.
+terminate, confirm the PVC still exists with
+`kubectl --context <context> -n <namespace> get pvc <claim-name>`, and run the
+required preflight in step 2. Then run
+`helm upgrade --kube-context <context> -n <namespace> <release-name> <chart>`
+with governance enabled and the workload unpaused. The new pod mounts the
+existing PVC after the old writer has exited.
 
 If a historical pre-rollback hook left the release in `pending-rollback`, use
-`helm history` to identify an existing paused revision, then recover with
+`helm history --kube-context <context> -n <namespace> <release-name>` to identify
+an existing paused revision, then recover with
 `helm rollback --kube-context <context> -n <namespace> <release-name> <paused-revision> --no-hooks --wait`.
 Confirm that all outgoing pods have terminated before continuing at step 3. If
 there is no paused revision, quiesce the current workload first by disabling any
-HPA, scaling the outgoing controller to zero, and waiting for its pods to exit.
-Recover Helm state by rolling back to the last known-good revision of that same
-mode with `--no-hooks`, then start the staged upgrade at step 1. That recovery can
-restart the outgoing workload. `helm upgrade --cleanup-on-fail` can clean up newly
-created resources after an upgrade failure once the release is out of the pending
-state.
+HPA, scaling the outgoing controller to zero with
+`kubectl --context <context> -n <namespace> scale <kind>/<outgoing-name> --replicas=0`,
+and confirming that all outgoing pods have exited. Recover Helm state with
+`helm rollback --kube-context <context> -n <namespace> <release-name> <same-mode-revision> --no-hooks`
+using the last known-good revision of the same mode, then start the staged
+upgrade at step 1. That recovery can restart the outgoing workload. After the
+release is out of the pending state, adding `--cleanup-on-fail` to the upgrade
+command can clean up newly created resources after an upgrade failure.
 
 To retain an existing StatefulSet and its PVC identity, set
 `governance.statefulSetNameOverride` to its exact name before upgrading if the
