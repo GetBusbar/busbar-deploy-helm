@@ -250,6 +250,26 @@ so a longer name renders but never creates a pod.
 {{- end -}}
 {{- end -}}
 
+{{/* Check the names of the same Services that the chart renders. */}}
+{{- define "busbar.validateServices" -}}
+{{- $services := list "data" -}}
+{{- if .Values.service.admin.enabled -}}
+  {{- $services = append $services "admin" -}}
+{{- end -}}
+{{- if .Values.governance.enabled -}}
+  {{- $services = append $services "headless" -}}
+{{- end -}}
+{{- $owners := dict -}}
+{{- range $service := $services -}}
+  {{- $key := printf "service.%s.nameOverride" $service -}}
+  {{- $name := include "busbar.serviceName" (dict "root" $ "suffix" (printf "-%s" $service)) -}}
+  {{- if hasKey $owners $name -}}
+    {{- fail (printf "%s and %s resolve to the same Service name %q" (get $owners $name) $key $name) -}}
+  {{- end -}}
+  {{- $_ := set $owners $name $key -}}
+{{- end -}}
+{{- end -}}
+
 {{/* Secret written by the admin Certificate and mounted by the workload. */}}
 {{- define "busbar.adminCertificateSecretName" -}}
 {{- printf "%s-tls" (include "busbar.serviceName" (dict "root" . "suffix" "-admin")) -}}

@@ -4,10 +4,20 @@ set -euo pipefail
 root=$(cd "$(dirname "$0")/../.." && pwd)
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
-export KUBECTL="$work/kubectl" FIXTURE="$work/resources"
+export KUBECTL="$work/kubectl" FIXTURE="$work/resources" CURRENT_CONTEXT=idle-cluster
+export TARGET_KUBECONFIG="$work/target kubeconfig"
 cat > "$KUBECTL" <<'STUB'
 #!/usr/bin/env bash
 set -eu
+context=$CURRENT_CONTEXT
+if [[ $1 == --context ]]; then
+  context=$2
+  shift 2
+fi
+if [[ ${REQUIRE_KUBECONFIG:-0} == 1 ]]; then
+  [[ $1 == --kubeconfig && $2 == "$TARGET_KUBECONFIG" ]] || exit 2
+  shift 2
+fi
 [[ $# -eq 8 && $1 == --namespace && $2 == handoff-test && $3 == get &&
    $4 == deployments,statefulsets,pods && $5 == --selector &&
    $6 == app.kubernetes.io/instance=team.prod && $7 == --output && $8 == json ]] || exit 2
@@ -15,18 +25,24 @@ if [[ ${KUBECTL_ERROR:-0} == 1 ]]; then
   echo 'forbidden' >&2
   exit 1
 fi
-cat "$FIXTURE"
+case "$context" in
+  idle-cluster) printf '%s\n' '{"items":[]}' ;;
+  target-cluster) cat "$FIXTURE" ;;
+  *) exit 2 ;;
+esac
 STUB
 chmod +x "$KUBECTL"
 preflight="$root/scripts/handoff-preflight.sh"
+target=(--kube-context target-cluster)
+preflight_args=("${target[@]}")
 
 expect_blocked() {
   local output
-  if output=$("$preflight" handoff-test team.prod 2>&1); then
+  if output=$("$preflight" "${preflight_args[@]}" handoff-test team.prod 2>&1); then
     echo "expected handoff to fail: $*" >&2
     exit 1
   fi
-  for expected in "$@"; do
+  for expected in "in context 'target-cluster'" "$@"; do
     [[ $output == *"$expected"* ]] || { printf '%s\n' "$output" >&2; exit 1; }
   done
 }
@@ -43,15 +59,19 @@ terminating=$(workload_pod terminating ',"deletionTimestamp":"2026-01-01T00:00:0
 printf '{"items":[%s]}\n' "$statefulset" > "$FIXTURE"
 expect_blocked StatefulSet/old-statefulset
 printf '{"items":[%s]}\n' "$deployment" > "$FIXTURE"
-expect_blocked Deployment/old-deployment
+output=$("$preflight" --kube-context "$CURRENT_CONTEXT" handoff-test team.prod)
+[[ $output == *"in context '$CURRENT_CONTEXT' is quiesced"* ]]
+preflight_args+=(--kubeconfig "$TARGET_KUBECONFIG")
+REQUIRE_KUBECONFIG=1 expect_blocked Deployment/old-deployment
+preflight_args=("${target[@]}")
 printf '{"items":[%s,%s,%s]}\n' "$running" "$pending" "$terminating" > "$FIXTURE"
 expect_blocked Pod/running Pod/pending Pod/terminating
 printf '{"items":[%s,%s,%s]}\n' "$deployment" "$statefulset" "$running" > "$FIXTURE"
 expect_blocked Deployment/old-deployment StatefulSet/old-statefulset Pod/running
 printf '%s\n' '{"items":[{"kind":"Pod","metadata":{"name":"helm-test","labels":{"app.kubernetes.io/instance":"team.prod"}}}]}' > "$FIXTURE"
-"$preflight" handoff-test team.prod
+"$preflight" "${target[@]}" handoff-test team.prod
 printf '%s\n' '{"items":[]}' > "$FIXTURE"
-"$preflight" handoff-test team.prod
+"$preflight" "${target[@]}" handoff-test team.prod
 KUBECTL_ERROR=1 expect_blocked forbidden 'kubectl could not verify'
 printf '%s\n' '{}' > "$FIXTURE"
 expect_blocked 'could not read resources'
@@ -62,9 +82,12 @@ expect_invalid() {
   [[ $status == 2 ]]
 }
 expect_invalid
-expect_invalid handoff-test team.prod extra
-expect_invalid '' team.prod
-expect_invalid handoff-test ''
-expect_invalid invalid.namespace team.prod
-expect_invalid handoff-test team..prod
-expect_invalid handoff-test 'bad,selector=x'
+expect_invalid handoff-test team.prod
+expect_invalid --kube-context '' handoff-test team.prod
+expect_invalid "${target[@]}" --kubeconfig '' handoff-test team.prod
+expect_invalid "${target[@]}" handoff-test team.prod extra
+expect_invalid "${target[@]}" '' team.prod
+expect_invalid "${target[@]}" handoff-test ''
+expect_invalid "${target[@]}" invalid.namespace team.prod
+expect_invalid "${target[@]}" handoff-test team..prod
+expect_invalid "${target[@]}" handoff-test 'bad,selector=x'

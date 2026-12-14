@@ -24,13 +24,17 @@
   Run `kubectl -n <namespace> delete statefulset <release-fullname> --cascade=foreground`
   or pause with `governance.workloadPaused=true` if the outgoing chart supports it.
   Wait for the pod to terminate and confirm the PVC remains. Run the required
-  `scripts/handoff-preflight.sh <namespace> <release-name>`, then run `helm upgrade`
+  `scripts/handoff-preflight.sh --kube-context <context> <namespace> <release-name>`,
+  then run `helm upgrade --kube-context <context> -n <namespace> <release-name> <chart>`
   with governance enabled and unpaused. The replacement mounts the existing PVC
   after the old writer exits.
 - **Cross-mode reversions require a quiescence preflight.** Run
-  `scripts/handoff-preflight.sh <namespace> <release-name>` after removing the old
-  workload and before Helm changes release state. Direct cross-mode `helm rollback`
-  without a successful preflight is unsupported.
+  `scripts/handoff-preflight.sh --kube-context <context> <namespace> <release-name>`
+  after removing the old workload and before running
+  `helm rollback --kube-context <context> -n <namespace> <release-name> <revision>`.
+  With a custom kubeconfig, pass `--kube-context <context> --kubeconfig <path>`
+  with identical values to `scripts/handoff-preflight.sh`, `helm upgrade`, and
+  `helm rollback`.
 - The governance StatefulSet name is capped at 52 characters, so the controller's
   `controller-revision-hash` pod label fits in 63. Longer names previously rendered but never
   created a pod.

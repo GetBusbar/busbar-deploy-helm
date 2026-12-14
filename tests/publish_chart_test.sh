@@ -288,11 +288,12 @@ while [ "$#" -gt 0 ]; do
 done
 amd_digest=sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
 arm_digest=sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
-config=sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc
+amd_config=sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc
+arm_config=sha256:ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff
 amd_layer=sha256:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd
 arm_layer=sha256:eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee
 manifest() {
-  layers=$1
+  layers=$1 config=$2
   case "${REGISTRY_LAYERS:-}" in
     empty) layers='[]' ;;
     malformed) layers='[{"digest":"sha256:invalid"}]' ;;
@@ -312,17 +313,17 @@ case "$url" in
           printf '404'
           exit 0
         fi
-        manifest "$amd_layer" ;;
-      */"$arm_digest") manifest "$arm_layer" ;;
+        manifest "$amd_layer" "$amd_config" ;;
+      */"$arm_digest") manifest "$arm_layer" "$arm_config" ;;
       */sha256:*) exit 7 ;;
       *)
         case "${REGISTRY_INDEX:-${url##*/}}" in
-          single) manifest "$amd_layer"; printf '200'; exit 0 ;;
+          single) manifest "$amd_layer" "$amd_config"; printf '200'; exit 0 ;;
         esac
         amd='{"mediaType":"application/vnd.oci.image.manifest.v1+json","digest":"sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","platform":{"os":"linux","architecture":"amd64"}}'
         arm='{"mediaType":"application/vnd.oci.image.manifest.v1+json","digest":"sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","platform":{"os":"linux","architecture":"arm64"}}'
         case "${REGISTRY_INDEX:-${url##*/}}" in
-          both|missing-child) manifests="$amd,$arm" ;;
+          both|missing-child|wrong-arm-config) manifests="$amd,$arm" ;;
           arm64) manifests=$arm ;;
           *) manifests=$amd ;;
         esac
@@ -332,15 +333,19 @@ case "$url" in
   */blobs/*)
     [ "$location" = true ] || exit 7
     digest=${url##*/}
+    if [ "$digest" = "${MISSING_BLOB:-}" ]; then
+      printf '404'
+      exit 0
+    fi
     case "$method:$digest" in
-      GET:"$config")
+      GET:"$amd_config")
         printf '%s\n' '{"os":"linux","architecture":"amd64"}' > "$out" ;;
-      HEAD:"$config"|HEAD:"$amd_layer"|HEAD:"$arm_layer")
-        [ "$out" = /dev/null ] || exit 7
-        if [ "$digest" = "${MISSING_BLOB:-}" ]; then
-          printf '404'
-          exit 0
-        fi ;;
+      GET:"$arm_config")
+        architecture=arm64
+        [ "${REGISTRY_INDEX:-}" != wrong-arm-config ] || architecture=amd64
+        printf '{"os":"linux","architecture":"%s"}\n' "$architecture" > "$out" ;;
+      HEAD:"$amd_config"|HEAD:"$arm_config"|HEAD:"$amd_layer"|HEAD:"$arm_layer")
+        [ "$out" = /dev/null ] || exit 7 ;;
       *) exit 7 ;;
     esac
     printf '200' ;;
@@ -356,6 +361,10 @@ out=$(verify_registry linux/amd64,linux/arm64 missing-platform 2>&1); rc=$?
 printf '%s\n' "$out" > "$tmp/verify.log"
 t "image verifier rejects HTTP 200 with a missing platform" test "$rc" -ne 0
 t "image verifier reports the platform mismatch" has "$tmp/verify.log" platform-mismatch
+out=$(REGISTRY_INDEX=wrong-arm-config verify_registry linux/amd64,linux/arm64 both 2>&1); rc=$?
+printf '%s\n' "$out" > "$tmp/verify.log"
+t "image verifier rejects an arm64 child with an amd64 config" test "$rc" -ne 0
+t "image verifier reports the child config platform mismatch" has "$tmp/verify.log" "HTTP 200/platform-mismatch"
 t "image verifier reads the platform from single-manifest image config" verify_registry linux/amd64 single
 missing_amd_layer=sha256:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd
 missing_arm_layer=sha256:eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee
@@ -394,6 +403,13 @@ if command -v helm >/dev/null 2>&1; then
   t "e2e real verifier rejects an index with an unavailable amd64 child" test "$rc" -ne 0
   t "e2e real verifier reports the child manifest HTTP status" has "$tmp/publish.log" "HTTP 200/child-missing/404"
   t "e2e missing child prevents chart repository requests" test ! -e "$tmp/store/.requests"
+
+  out=$(publish VERIFY_IMAGE_BIN= REGISTRY="$registry" REGISTRY_INDEX=wrong-arm-config PATH="$tmp/no-wait:$PATH"); rc=$?
+  printf '%s\n' "$out" > "$tmp/publish.log"
+  t "e2e refuses publish when the arm64 child config says amd64" test "$rc" -ne 0
+  t "e2e reports the child config platform mismatch" has "$tmp/publish.log" "HTTP 200/platform-mismatch"
+  t "e2e reports image verification failure for the mismatched config" has "$tmp/publish.log" "default image verification failed"
+  t "e2e mismatched config prevents chart repository requests" test ! -e "$tmp/store/.requests"
 
   for manifest_mode in both single; do
     case "$manifest_mode" in

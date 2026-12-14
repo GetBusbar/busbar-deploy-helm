@@ -125,11 +125,23 @@ returning to an older chart. The handoff requires downtime.
    Keep the outgoing naming values for this step.
 2. Wait for the outgoing controller and all of its pods, including terminating pods,
    to disappear. From this repository, run
-   `scripts/handoff-preflight.sh <namespace> <release-name>` and proceed only when it
-   succeeds. The script requires `kubectl`, `jq`, and permission to list Deployments,
+   `scripts/handoff-preflight.sh --kube-context <context> <namespace> <release-name>`
+   and proceed only when it succeeds. The script requires `kubectl`, `jq`, and
+   permission to list Deployments,
    StatefulSets, and Pods in the release namespace.
-3. Use `helm upgrade` with the target chart version, target values, and
+3. Use `helm upgrade --kube-context <context> -n <namespace> <release-name> <chart>`
+   with the target chart version, target values, and
    `governance.workloadPaused=false` if the target supports the flag.
+
+Use the same `--kube-context <context>` for the preflight, every `helm upgrade`
+in the handoff, and any `helm rollback`. If you use a custom kubeconfig, pass the
+same path to each command:
+
+```text
+scripts/handoff-preflight.sh --kube-context <context> --kubeconfig <path> <namespace> <release-name>
+helm upgrade --kube-context <context> --kubeconfig <path> -n <namespace> <release-name> <chart>
+helm rollback --kube-context <context> --kubeconfig <path> -n <namespace> <release-name> <revision>
+```
 
 On a live, unpaused upgrade, the chart first checks the exact name of the opposite
 controller and rejects the upgrade during rendering if that controller exists.
@@ -148,7 +160,8 @@ skip the handoff lookups. The guard runs during rendering without lifecycle hook
 Confirm pod termination in step 2 using the outgoing names, especially if naming
 values change or the target chart predates the guard. Helm rollback applies stored
 manifests without rendering. The preflight is required before any cross-mode
-reversion, including before invoking `helm rollback`, so it checks quiescence
+reversion, including before invoking
+`helm rollback --kube-context <context> -n <namespace> <release-name> <revision>`, so it checks quiescence
 before Helm writes a rollback revision. Direct cross-mode rollback without a
 successful preflight is unsupported.
 
@@ -166,7 +179,7 @@ pod mounts the existing PVC after the old writer has exited.
 
 If a historical pre-rollback hook left the release in `pending-rollback`, use
 `helm history` to identify an existing paused revision, then recover with
-`helm rollback <release> <paused-revision> -n <namespace> --no-hooks --wait`.
+`helm rollback --kube-context <context> -n <namespace> <release-name> <paused-revision> --no-hooks --wait`.
 Confirm that all outgoing pods have terminated before continuing at step 3. If
 there is no paused revision, quiesce the current workload first by disabling any
 HPA, scaling the outgoing controller to zero, and waiting for its pods to exit.

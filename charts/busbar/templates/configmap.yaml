@@ -1,6 +1,7 @@
 {{- include "busbar.validateAdmin" . -}}
 {{- include "busbar.validateGovernance" . -}}
 {{- include "busbar.validateConfig" . -}}
+{{- include "busbar.validateServices" . -}}
 {{- if not .Values.existingConfigMap -}}
 {{- /*
 Chart-managed additions to .Values.config, deep-merged with the user's map so a
