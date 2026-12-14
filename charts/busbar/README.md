@@ -129,24 +129,34 @@ returning to an older chart. The handoff requires downtime.
    and proceed only when it succeeds. The script requires `kubectl`, `jq`, and
    permission to list Deployments,
    StatefulSets, and Pods in the release namespace.
-3. For a staged upgrade, use `helm upgrade --kube-context <context> -n <namespace> <release-name> <chart>`
+3. For a staged upgrade, run
+   `scripts/handoff-upgrade.sh --kube-context <context> <namespace> <release-name> <chart>`
    with the target chart version, target values, and
    `governance.workloadPaused=false` if the target supports the flag. To revert
    across modes to a stored revision, run
    `scripts/handoff-rollback.sh --kube-context <context> <namespace> <release-name> <revision>`.
-   The command runs the preflight again and invokes Helm only after it succeeds.
+   Both scripts atomically create the `handoff-<release>` Lease in the release
+   namespace and hold it through preflight and the Helm command. If another
+   operation holds the Lease, the script exits before running preflight.
 
 Use the same context for every handoff, migration, and recovery command. Pass
 `--context <context>` to every `kubectl` command and `--kube-context <context>`
-to the preflight and Helm commands. With a custom kubeconfig, pass
+to the handoff scripts and Helm commands. With a custom kubeconfig, pass
 `--kubeconfig <path>` with the same path to every command.
 
 ```text
 kubectl --context <context> --kubeconfig <path> -n <namespace> get pods
 scripts/handoff-preflight.sh --kube-context <context> --kubeconfig <path> <namespace> <release-name>
-helm upgrade --kube-context <context> --kubeconfig <path> -n <namespace> <release-name> <chart>
+scripts/handoff-upgrade.sh --kube-context <context> --kubeconfig <path> <namespace> <release-name> <chart>
 scripts/handoff-rollback.sh --kube-context <context> --kubeconfig <path> <namespace> <release-name> <revision>
 ```
+
+The handoff scripts need permission to create and delete
+`leases.coordination.k8s.io` in the release namespace. On a live upgrade the Helm
+identity also needs permission to get the Lease. The chart rejects a live upgrade
+while a Lease exists with any operation other than `upgrade`. If a Lease is left
+behind after an interrupted operation or a failed deletion, confirm that the
+recorded holder has stopped before deleting the Lease and retrying.
 
 On a live, unpaused upgrade, the chart rejects rendering if any opposite-kind
 controller carries the release's selector labels, even if its name differs from
@@ -155,14 +165,15 @@ The Helm identity needs `list` on `deployments`, `statefulsets`, and `pods` in t
 release namespace, plus `get` on `deployments` and `statefulsets` for the target lookup.
 When no owned target controller exists, rendering rejects the resume while a
 workload pod with the release's selector labels still exists, including terminating
-pods and pods created by older chart versions. Fresh installs and paused upgrades
-skip the handoff lookups. The guard runs during rendering without lifecycle hooks.
+pods and pods created by older chart versions. Fresh installs skip all handoff lookups,
+and paused upgrades check only the Lease. The guard runs during rendering without
+lifecycle hooks.
 
 Confirm pod termination in step 2 using the outgoing names, especially if naming
 values change or the target chart predates the guard. Direct `helm rollback`
 across workload modes is unsupported because Helm replays stored manifests
 without rendering templates. Use `scripts/handoff-rollback.sh` to enforce
-quiescence before Helm writes a rollback revision.
+quiescence and hold the Lease while Helm writes a rollback revision.
 
 For the one-time migration of a governance StatefulSet from before 0.4.0, keep
 the existing StatefulSet name and claim template name so the replacement can
@@ -175,24 +186,21 @@ or use the pause in step 1 if the outgoing chart supports it. Wait for its pod t
 terminate, confirm the PVC still exists with
 `kubectl --context <context> -n <namespace> get pvc <claim-name>`, and run the
 required preflight in step 2. Then run
-`helm upgrade --kube-context <context> -n <namespace> <release-name> <chart>`
+`scripts/handoff-upgrade.sh --kube-context <context> <namespace> <release-name> <chart>`
 with governance enabled and the workload unpaused. The new pod mounts the
 existing PVC after the old writer has exited.
 
 If a historical pre-rollback hook left the release in `pending-rollback`, use
 `helm history --kube-context <context> -n <namespace> <release-name>` to identify
-an existing paused revision, then recover with
-`helm rollback --kube-context <context> -n <namespace> <release-name> <paused-revision> --no-hooks --wait`.
-Confirm that all outgoing pods have terminated before continuing at step 3. If
-there is no paused revision, quiesce the current workload first by disabling any
-HPA, scaling the outgoing controller to zero with
-`kubectl --context <context> -n <namespace> scale <kind>/<outgoing-name> --replicas=0`,
-and confirming that all outgoing pods have exited. Recover Helm state with
-`helm rollback --kube-context <context> -n <namespace> <release-name> <same-mode-revision> --no-hooks`
-using the last known-good revision of the same mode, then start the staged
-upgrade at step 1. That recovery can restart the outgoing workload. After the
-release is out of the pending state, adding `--cleanup-on-fail` to the upgrade
-command can clean up newly created resources after an upgrade failure.
+an existing paused revision. Disable any HPA and remove the outgoing workload
+controller, checking PVC retention first for a StatefulSet. Wait for all of its
+pods to terminate as in step 2. Then recover with
+`scripts/handoff-rollback.sh --kube-context <context> <namespace> <release-name> <paused-revision> --no-hooks --wait`
+and continue at step 3. If there is no paused revision, use the last known-good
+revision of the same mode with the rollback script, then start the staged upgrade
+at step 1. That recovery can restart the outgoing workload. After the release is
+out of the pending state, adding `--cleanup-on-fail` to the upgrade command can
+clean up newly created resources after an upgrade failure.
 
 To retain an existing StatefulSet and its PVC identity, set
 `governance.statefulSetNameOverride` to its exact name before upgrading if the

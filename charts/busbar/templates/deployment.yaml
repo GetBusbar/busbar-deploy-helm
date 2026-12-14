@@ -1,5 +1,6 @@
-{{- if and (not .Values.governance.enabled) (not .Values.governance.workloadPaused) -}}
+{{- if not .Values.governance.enabled -}}
 {{- include "busbar.validateHandoff" . -}}
+{{- if not .Values.governance.workloadPaused -}}
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -15,4 +16,5 @@ spec:
       {{- include "busbar.selectorLabels" . | nindent 6 }}
   template:
     {{- include "busbar.podSpec" . | nindent 4 }}
+{{- end }}
 {{- end }}
