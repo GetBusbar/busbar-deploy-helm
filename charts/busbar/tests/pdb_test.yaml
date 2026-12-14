@@ -8,6 +8,7 @@ tests:
           count: 0
   - it: selects the workload pods with the configured minAvailable
     set:
+      replicaCount: 3
       podDisruptionBudget.enabled: true
       podDisruptionBudget.minAvailable: 2
     asserts:
@@ -19,3 +20,19 @@ tests:
           value:
             app.kubernetes.io/name: busbar
             app.kubernetes.io/instance: RELEASE-NAME
+  - it: rejects a PDB that blocks all evictions in governance mode
+    set:
+      governance.enabled: true
+      podDisruptionBudget.enabled: true
+      podDisruptionBudget.minAvailable: 1
+    asserts:
+      - failedTemplate:
+          errorPattern: must be less than the effective replica count
+  - it: rejects a PDB that blocks all evictions in stateless mode
+    set:
+      replicaCount: 1
+      podDisruptionBudget.enabled: true
+      podDisruptionBudget.minAvailable: 1
+    asserts:
+      - failedTemplate:
+          errorPattern: must be less than the effective replica count

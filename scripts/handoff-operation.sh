@@ -63,6 +63,12 @@ fi
 
 kubectl_bin=${KUBECTL:-kubectl}
 helm_bin=${HELM:-helm}
+for tool in jq "$kubectl_bin" "$helm_bin"; do
+  if ! command -v "$tool" >/dev/null 2>&1; then
+    echo "handoff $operation: required tool '$tool' not found on PATH" >&2
+    exit 1
+  fi
+done
 request_timeout=${KUBECTL_REQUEST_TIMEOUT:-30s}
 [[ $request_timeout =~ ^[1-9][0-9]*[smh]$ ]] || request_timeout=30s
 kube_args+=(--namespace "$namespace" "--request-timeout=$request_timeout")
