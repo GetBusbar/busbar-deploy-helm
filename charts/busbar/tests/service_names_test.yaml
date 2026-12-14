@@ -1,0 +1,23 @@
+suite: Service names must be unique
+templates: [configmap.yaml]
+values: [../ci/governance-values.yaml]
+tests:
+  - it: rejects a data Service override that matches the generated headless name
+    set:
+      fullnameOverride: handoff
+      service.data.nameOverride: handoff-headless
+    asserts:
+      - failedTemplate:
+          errorMessage: 'service.data.nameOverride and service.headless.nameOverride resolve to the same Service name "handoff-headless"'
+  - it: rejects an admin Service override that matches the data name with an external ConfigMap
+    set:
+      existingConfigMap: external-config
+      fullnameOverride: handoff
+      service.admin.enabled: true
+      service.admin.nameOverride: handoff-data
+      adminTLS.enabled: true
+      adminTLS.existingSecret: admin-cert
+      adminTLS.clientCASecret: client-ca
+    asserts:
+      - failedTemplate:
+          errorMessage: 'service.data.nameOverride and service.admin.nameOverride resolve to the same Service name "handoff-data"'

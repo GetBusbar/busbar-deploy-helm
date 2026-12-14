@@ -109,7 +109,9 @@ extraVolumeMounts: []
 # REFERENCES (`api_key: { env: VAR }`), not `*_env` string fields; the
 # referenced env vars are injected from the Secret (see secrets.data).
 #
-# Minimal bootable example (one provider, one model, one pool, admin tokens):
+# Minimal config: fragment (one provider, one model, one pool, admin tokens).
+# To install, also set dataTLS.enabled: true with dataTLS.existingSecret,
+# or set dataTLS.acceptPlaintext: true for an isolated first boot.
 #   config:
 #     identity-providers:
 #       admin-tokens:

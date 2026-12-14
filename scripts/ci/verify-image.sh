@@ -62,6 +62,7 @@ verify_manifest_blobs() {
 # Fetch with the same anonymous pull credentials available to chart users.
 manifest_status() (
   local repo="$1" tag="$2" token work status digest children child_status blob_status
+  local platform config_digest
   local url="https://registry-1.docker.io/v2/$repo"
   token="$(request --fail \
     "https://auth.docker.io/token?service=registry.docker.io&scope=repository:${repo}:pull" \
@@ -81,18 +82,33 @@ manifest_status() (
            | select(.digest | strings | length == 71 and test("^sha256:[a-f0-9]{64}$"))
            | {digest, platform: "\(.platform.os)/\(.platform.architecture)"}] as $actual
         | [($expected | split(",") | unique[]) as $platform
-           | first($actual[] | select(.platform == $platform) | .digest) // null]
+           | first($actual[] | select(.platform == $platform)) // null]
         | select(all(.[]; . != null))
-        | unique[]
+        | .[] | [.platform, .digest] | @tsv
       ' "$work/manifest"); then
-        while IFS= read -r digest; do
+        while IFS=$'\t' read -r platform digest; do
           child_status="$(request -o "$work/child_manifest" -w '%{http_code}' \
             -H "@$work/auth" -H "Accept: ${ACCEPT}" "$url/manifests/$digest")" || return 1
           if [ "$child_status" != 200 ]; then
             status="200/child-missing/$child_status"
             break
           fi
-          if ! blob_status=$(verify_manifest_blobs "$work/child_manifest" "$url" "$work/auth"); then
+          if ! config_digest=$(jq -er 'select(.schemaVersion == 2)
+            | .config.digest | strings | select(length == 71 and test("^sha256:[a-f0-9]{64}$"))' "$work/child_manifest"); then
+            status=200/malformed-manifest
+            break
+          fi
+          blob_status="$(request --location -o "$work/child_config" -w '%{http_code}' \
+            -H "@$work/auth" "$url/blobs/$config_digest")" || blob_status=000
+          if [ "$blob_status" != 200 ]; then
+            status="200/blob-missing/$blob_status"
+            break
+          fi
+          if ! jq -e --arg expected "$platform" '"\(.os)/\(.architecture)" == $expected' "$work/child_config" >/dev/null; then
+            status=200/platform-mismatch
+            break
+          fi
+          if ! blob_status=$(verify_manifest_blobs "$work/child_manifest" "$url" "$work/auth" "$config_digest"); then
             status=$blob_status
             break
           fi

@@ -3,24 +3,35 @@ set -euo pipefail
 
 export LC_ALL=C
 KUBECTL="${KUBECTL:-kubectl}"
-if [[ $# -ne 2 ]]; then
-  echo "Usage: $0 <namespace> <release-name>" >&2
+usage() {
+  echo "Usage: $0 --kube-context <context> [--kubeconfig <path>] <namespace> <release-name>" >&2
   exit 2
+}
+[[ ${1:-} == --kube-context && -n ${2:-} && $2 != --* ]] || usage
+kube_context=$2
+kube_args=(--context "$kube_context")
+shift 2
+if [[ ${1:-} == --kubeconfig ]]; then
+  [[ -n ${2:-} ]] || usage
+  kubeconfig=$2
+  kube_args+=(--kubeconfig "$kubeconfig")
+  shift 2
 fi
+[[ $# -eq 2 ]] || usage
 namespace=$1 release=$2
 label='[a-z0-9]([a-z0-9-]*[a-z0-9])?'
 if ! [[ ${#namespace} -le 63 && $namespace =~ ^$label$ ]]; then
-  echo "handoff preflight: invalid Kubernetes namespace '$namespace'" >&2
+  echo "handoff preflight: invalid Kubernetes namespace '$namespace' in context '$kube_context'" >&2
   exit 2
 fi
 if ! [[ ${#release} -le 53 && $release =~ ^$label(\.$label)*$ ]]; then
-  echo "handoff preflight: invalid Helm release name '$release'" >&2
+  echo "handoff preflight: invalid Helm release name '$release' in context '$kube_context'" >&2
   exit 2
 fi
 
-if ! resources=$("$KUBECTL" --namespace "$namespace" get deployments,statefulsets,pods \
+if ! resources=$("$KUBECTL" "${kube_args[@]}" --namespace "$namespace" get deployments,statefulsets,pods \
   --selector "app.kubernetes.io/instance=$release" --output json); then
-  echo "handoff preflight: kubectl could not verify '$release' in namespace '$namespace'" >&2
+  echo "handoff preflight: kubectl could not verify '$release' in namespace '$namespace' in context '$kube_context'" >&2
   exit 1
 fi
 if ! live=$(jq -er '
@@ -36,12 +47,13 @@ if ! live=$(jq -er '
     )
   | join("\n")
 ' <<< "$resources"); then
-  echo "handoff preflight: could not read resources for '$release' in namespace '$namespace'" >&2
+  echo "handoff preflight: could not read resources for '$release' in namespace '$namespace' in context '$kube_context'" >&2
   exit 1
 fi
 if [[ -n $live ]]; then
-  printf "handoff preflight: '%s' in namespace '%s' still has workload resources:\n%s\n" \
-    "$release" "$namespace" "$live" >&2
+  printf "handoff preflight: '%s' in namespace '%s' in context '%s' still has workload resources:\n%s\n" \
+    "$release" "$namespace" "$kube_context" "$live" >&2
   exit 1
 fi
-printf "handoff preflight: '%s' in namespace '%s' is quiesced\n" "$release" "$namespace"
+printf "handoff preflight: '%s' in namespace '%s' in context '%s' is quiesced\n" \
+  "$release" "$namespace" "$kube_context"

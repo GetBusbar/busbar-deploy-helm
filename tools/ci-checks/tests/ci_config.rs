@@ -223,7 +223,7 @@ fn real_install_proof_remains() {
     assert!(job.contains("- sh scripts/ci/chart_install.sh"), "{job}");
     let body = repo_file("scripts/ci/chart_install.sh");
     for command in [
-        "kind create cluster --name \"$cluster\" --wait 180s",
+        "kind create cluster --name \"$cluster\" --kubeconfig \"$KUBECONFIG\" --wait 180s",
         "for fixture in default governance mutable; do",
         "helm install \"$release\" charts/busbar",
         "helm test \"$release\" --timeout 3m",
@@ -325,7 +325,11 @@ chmod +x "$chart_tools/helm" "$chart_tools/sleep"
         dir.join("command"),
         r#"#!/bin/sh
 command=${0##*/}
-printf '%s %s\n' "$command" "$*" >> "$FIXTURE_DIR/calls"
+case "$command" in
+  kind|helm|kubectl)
+    printf '%s %s [KUBECONFIG=%s]\n' "$command" "$*" "${KUBECONFIG:-}" >> "$FIXTURE_DIR/calls" ;;
+  *) printf '%s %s\n' "$command" "$*" >> "$FIXTURE_DIR/calls" ;;
+esac
 if [ "$command" = helm ] && [ "$1" = test ] && [ "$FAIL_HELM" = yes ]; then
   exit 7
 fi
@@ -341,6 +345,16 @@ exit 0
     )
     .unwrap();
 
+    let kubeconfig = dir.join("bin/kubeconfig");
+    let kubeconfig = kubeconfig.display();
+    let kubeconfig_arg = format!("--kubeconfig {kubeconfig}");
+    let kubeconfig_env = format!("[KUBECONFIG={kubeconfig}]");
+    let create = format!(
+        "kind create cluster --name chart-install-fixture {kubeconfig_arg} --wait 180s {kubeconfig_env}\n"
+    );
+    let delete = format!(
+        "kind delete cluster --name chart-install-fixture {kubeconfig_arg} {kubeconfig_env}\n"
+    );
     for (fail_helm, fail_deletions, status, attempts) in [
         ("yes", "0", 7, 1),
         ("no", "1", 0, 2),
@@ -352,6 +366,7 @@ exit 0
             .arg(&harness)
             .env("FIXTURE_DIR", &dir)
             .env("CI_JOB_ID", "fixture")
+            .env("KUBECONFIG", dir.join("shared-kubeconfig"))
             .env("FAIL_HELM", fail_helm)
             .env("FAIL_DELETIONS", fail_deletions)
             .output()
@@ -359,13 +374,14 @@ exit 0
         let calls = fs::read_to_string(dir.join("calls")).unwrap();
         let stderr = String::from_utf8_lossy(&output.stderr);
         assert_eq!(output.status.code(), Some(status), "{output:?}");
-        assert_eq!(
-            calls
-                .matches("kind delete cluster --name chart-install-fixture")
-                .count(),
-            attempts,
-            "{calls}"
-        );
+        assert!(calls.contains(create.as_str()), "{calls}");
+        assert_eq!(calls.matches(delete.as_str()).count(), attempts, "{calls}");
+        for line in calls
+            .lines()
+            .filter(|line| line.starts_with("helm ") || line.starts_with("kubectl "))
+        {
+            assert!(line.ends_with(&kubeconfig_env), "{line}");
+        }
         assert_eq!(calls.matches("sleep 2\n").count(), attempts - 1, "{calls}");
         assert!(!dir.join("bin").exists(), "tool directory remained");
         if attempts == 3 {
