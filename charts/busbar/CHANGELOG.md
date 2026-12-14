@@ -29,13 +29,15 @@
   then run `helm upgrade --kube-context <context> -n <namespace> <release-name> <chart>`
   with governance enabled and unpaused. The replacement mounts the existing PVC
   after the old writer exits.
-- **Cross-mode reversions require a quiescence preflight.** Run
-  `scripts/handoff-preflight.sh --kube-context <context> <namespace> <release-name>`
-  after removing the old workload and before running
-  `helm rollback --kube-context <context> -n <namespace> <release-name> <revision>`.
+- **Cross-mode reversions require a quiescence preflight.** After removing the
+  old workload, run
+  `scripts/handoff-rollback.sh --kube-context <context> <namespace> <release-name> <revision>`.
+  It runs the preflight before invoking Helm. Direct `helm rollback` across
+  workload modes is unsupported because Helm replays stored manifests without
+  rendering templates.
   Use the same context for all migration and recovery commands. Pass
   `--context <context>` to every `kubectl` command and `--kube-context <context>`
-  to `scripts/handoff-preflight.sh`, `helm upgrade`, and `helm rollback`. With a
+  to `scripts/handoff-preflight.sh`, `scripts/handoff-rollback.sh`, and Helm. With a
   custom kubeconfig, pass `--kubeconfig <path>` with the same path to every command.
 - The governance StatefulSet name is capped at 52 characters, so the controller's
   `controller-revision-hash` pod label fits in 63. Longer names previously rendered but never

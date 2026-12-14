@@ -28,15 +28,21 @@ if ! [[ "$platforms" =~ ^[a-z0-9]+/[a-z0-9]+(,[a-z0-9]+/[a-z0-9]+)*$ ]]; then
   exit 2
 fi
 command -v jq >/dev/null || { echo "FAIL: jq is required" >&2; exit 1; }
+command -v shasum >/dev/null || { echo "FAIL: shasum is required" >&2; exit 1; }
 
 request() {
   "${CURL:-curl}" --disable --connect-timeout 10 --max-time 30 -sS "$@"
 }
 
+verify_config_digest() {
+  local digest="$1" config="$2" sum
+  sum=$(shasum -a 256 < "$config") && [ "sha256:${sum%% *}" = "$digest" ]
+}
+
 # The optional fourth argument is a config digest already fetched for platform detection.
 verify_manifest_blobs() {
   local manifest="$1" url="$2" auth="$3" fetched_config="${4:-}"
-  local blobs blob_digest http_code
+  local blobs blob_digest sum
   if ! blobs=$(jq -er --arg fetched "$fetched_config" '
     def digest_ok: type == "string" and length == 71 and test("^sha256:[a-f0-9]{64}$");
     select(.schemaVersion == 2 and (.config.digest | digest_ok))
@@ -50,18 +56,16 @@ verify_manifest_blobs() {
   fi
   [ -n "$blobs" ] || return 0
   while IFS= read -r blob_digest; do
-    http_code="$(request --location --range 0-0 -o /dev/null -w '%{http_code}' \
-      -H "@$auth" "$url/blobs/$blob_digest")" || http_code=000
-    if [ "$http_code" = 416 ]; then
-      # An empty blob cannot satisfy a byte range.
-      http_code="$(request --location -o /dev/null -w '%{http_code}' \
-        -H "@$auth" "$url/blobs/$blob_digest")" || http_code=000
-      [ "$http_code" != 200 ] || continue
-    elif [ "$http_code" = 206 ] || [ "$http_code" = 200 ]; then
-      continue
+    # pipefail preserves a failed transfer even if shasum reads and hashes bytes.
+    if ! sum=$(request --fail --location --max-time 120 -H "@$auth" "$url/blobs/$blob_digest" \
+      | shasum -a 256); then
+      printf '%s' '200/blob-missing'
+      return 1
     fi
-    printf '200/blob-missing/%s' "$http_code"
-    return 1
+    if [ "sha256:${sum%% *}" != "$blob_digest" ]; then
+      printf '%s' '200/blob-invalid'
+      return 1
+    fi
   done <<< "$blobs"
 }
 
@@ -104,10 +108,14 @@ manifest_status() (
             status=200/malformed-manifest
             break
           fi
-          blob_status="$(request --location -o "$work/child_config" -w '%{http_code}' \
+          blob_status="$(request --fail --location -o "$work/child_config" -w '%{http_code}' \
             -H "@$work/auth" "$url/blobs/$config_digest")" || blob_status=000
           if [ "$blob_status" != 200 ]; then
             status="200/blob-missing/$blob_status"
+            break
+          fi
+          if ! verify_config_digest "$config_digest" "$work/child_config"; then
+            status=200/blob-invalid
             break
           fi
           if ! jq -e --arg expected "$platform" '"\(.os)/\(.architecture)" == $expected' "$work/child_config" >/dev/null; then
@@ -129,10 +137,12 @@ manifest_status() (
         return
       }
       # A single manifest carries its platform in the referenced image config.
-      blob_status="$(request --location -o "$work/config" -w '%{http_code}' \
-        -H "@$work/auth" "$url/blobs/$digest")" || return 1
+      blob_status="$(request --fail --location -o "$work/config" -w '%{http_code}' \
+        -H "@$work/auth" "$url/blobs/$digest")" || blob_status=000
       if [ "$blob_status" != 200 ]; then
         status="200/blob-missing/$blob_status"
+      elif ! verify_config_digest "$digest" "$work/config"; then
+        status=200/blob-invalid
       elif ! jq -e --arg expected "$platforms" '
         "\(.os)/\(.architecture)" as $actual
         | $expected | split(",") | all(. == $actual)

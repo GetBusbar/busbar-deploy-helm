@@ -129,9 +129,12 @@ returning to an older chart. The handoff requires downtime.
    and proceed only when it succeeds. The script requires `kubectl`, `jq`, and
    permission to list Deployments,
    StatefulSets, and Pods in the release namespace.
-3. Use `helm upgrade --kube-context <context> -n <namespace> <release-name> <chart>`
+3. For a staged upgrade, use `helm upgrade --kube-context <context> -n <namespace> <release-name> <chart>`
    with the target chart version, target values, and
-   `governance.workloadPaused=false` if the target supports the flag.
+   `governance.workloadPaused=false` if the target supports the flag. To revert
+   across modes to a stored revision, run
+   `scripts/handoff-rollback.sh --kube-context <context> <namespace> <release-name> <revision>`.
+   The command runs the preflight again and invokes Helm only after it succeeds.
 
 Use the same context for every handoff, migration, and recovery command. Pass
 `--context <context>` to every `kubectl` command and `--kube-context <context>`
@@ -142,7 +145,7 @@ to the preflight and Helm commands. With a custom kubeconfig, pass
 kubectl --context <context> --kubeconfig <path> -n <namespace> get pods
 scripts/handoff-preflight.sh --kube-context <context> --kubeconfig <path> <namespace> <release-name>
 helm upgrade --kube-context <context> --kubeconfig <path> -n <namespace> <release-name> <chart>
-helm rollback --kube-context <context> --kubeconfig <path> -n <namespace> <release-name> <revision>
+scripts/handoff-rollback.sh --kube-context <context> --kubeconfig <path> <namespace> <release-name> <revision>
 ```
 
 On a live, unpaused upgrade, the chart rejects rendering if any opposite-kind
@@ -156,12 +159,10 @@ pods and pods created by older chart versions. Fresh installs and paused upgrade
 skip the handoff lookups. The guard runs during rendering without lifecycle hooks.
 
 Confirm pod termination in step 2 using the outgoing names, especially if naming
-values change or the target chart predates the guard. Helm rollback applies stored
-manifests without rendering. The preflight is required before any cross-mode
-reversion, including before invoking
-`helm rollback --kube-context <context> -n <namespace> <release-name> <revision>`, so it checks quiescence
-before Helm writes a rollback revision. Direct cross-mode rollback without a
-successful preflight is unsupported.
+values change or the target chart predates the guard. Direct `helm rollback`
+across workload modes is unsupported because Helm replays stored manifests
+without rendering templates. Use `scripts/handoff-rollback.sh` to enforce
+quiescence before Helm writes a rollback revision.
 
 For the one-time migration of a governance StatefulSet from before 0.4.0, keep
 the existing StatefulSet name and claim template name so the replacement can

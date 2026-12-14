@@ -295,29 +295,43 @@ else
 fi
 
 # Registry fixtures exercise the real verifier without a Docker Hub dependency.
+mkdir "$tmp/blobs"
+fixture_blob() {
+  hash=$(printf '%s' "$1" | shasum -a 256)
+  digest=sha256:${hash%% *}
+  printf '%s' "$1" > "$tmp/blobs/$digest"
+  printf '%s' "$digest"
+}
+amd_config=$(fixture_blob '{"os":"linux","architecture":"amd64"}')
+arm_config=$(fixture_blob '{"os":"linux","architecture":"arm64"}')
+amd_layer=$(fixture_blob 'amd64 layer bytes')
+arm_layer=$(fixture_blob 'arm64 layer bytes')
+empty_layer=$(fixture_blob '')
+printf 'amd_config=%s\narm_config=%s\namd_layer=%s\narm_layer=%s\nempty_layer=%s\n' \
+  "$amd_config" "$arm_config" "$amd_layer" "$arm_layer" "$empty_layer" > "$tmp/blob-digests"
 registry=$tmp/registry
 cat > "$registry" <<'REGISTRY'
 #!/bin/sh
 [ "$1" = --disable ] || exit 2
 shift
-out= method=GET location=false range=
+out= method=GET location=false range= write_status=false fail_http=false
 while [ "$#" -gt 0 ]; do
   case "$1" in
     -o) out=$2; shift ;;
     --head) method=HEAD ;;
     --range) range=$2; shift ;;
     --location) location=true ;;
-    -w|-H|--connect-timeout|--max-time) shift ;;
+    --fail) fail_http=true ;;
+    -w) write_status=true; shift ;;
+    -H|--connect-timeout|--max-time) shift ;;
     https://*) url=$1 ;;
   esac
   shift
 done
 amd_digest=sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
 arm_digest=sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
-amd_config=sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc
-arm_config=sha256:ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff
-amd_layer=sha256:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd
-arm_layer=sha256:eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee
+fixtures=${0%/*}
+. "$fixtures/blob-digests"
 manifest() {
   layers=$1 config=$2
   case "${REGISTRY_LAYERS:-}" in
@@ -325,6 +339,7 @@ manifest() {
     malformed) layers='[{"digest":"sha256:invalid"}]' ;;
     unbounded)
       layers=$(jq -nc '[range(1; 257) | tostring | ("0000000000000000000000000000000000000000000000000000000000000000" + .)[-64:] | {digest: ("sha256:" + .)}]') || exit 7 ;;
+    empty-blob) layers='[{"digest":"'"$empty_layer"'"}]' ;;
     *) layers='[{"digest":"'"$layers"'"}]' ;;
   esac
   printf '{"schemaVersion":2,"config":{"digest":"%s"},"layers":%s}\n' "$config" "$layers" > "$out"
@@ -340,7 +355,10 @@ case "$url" in
           exit 0
         fi
         manifest "$amd_layer" "$amd_config" ;;
-      */"$arm_digest") manifest "$arm_layer" "$arm_config" ;;
+      */"$arm_digest")
+        config=$arm_config
+        [ "${REGISTRY_INDEX:-}" != wrong-arm-config ] || config=$amd_config
+        manifest "$arm_layer" "$config" ;;
       */sha256:*) exit 7 ;;
       *)
         case "${REGISTRY_INDEX:-${url##*/}}" in
@@ -359,37 +377,30 @@ case "$url" in
   */blobs/*)
     [ "$location" = true ] || exit 7
     digest=${url##*/}
-    if [ "$digest" = "${MISSING_BLOB:-}" ]; then
-      printf '404'
+    blob=$fixtures/blobs/$digest
+    if [ "$method" = HEAD ]; then
+      [ -f "$blob" ] || exit 7
+      [ "$write_status" = false ] || printf '200'
       exit 0
     fi
-    case "$method:$digest" in
-      GET:"$amd_config")
-        printf '%s\n' '{"os":"linux","architecture":"amd64"}' > "$out" ;;
-      GET:"$arm_config")
-        architecture=arm64
-        [ "${REGISTRY_INDEX:-}" != wrong-arm-config ] || architecture=amd64
-        printf '{"os":"linux","architecture":"%s"}\n' "$architecture" > "$out" ;;
-      HEAD:"$amd_config"|HEAD:"$arm_config"|HEAD:"$amd_layer"|HEAD:"$arm_layer")
-        [ "$out" = /dev/null ] || exit 7 ;;
-      GET:"$amd_layer"|GET:"$arm_layer")
-        [ "$out" = /dev/null ] || exit 7
-        if [ "$digest" = "$arm_layer" ] && [ "${ARM_LAYER_GET_MISSING:-0}" = 1 ]; then
-          printf '404'
-        elif [ "${LAYER_RESPONSE:-}" = empty ]; then
-          case "$range" in
-            0-0) printf '416' ;;
-            '') printf '200' ;;
-            *) exit 7 ;;
-          esac
-        else
-          [ "$range" = 0-0 ] || exit 7
-          printf '%s' "${LAYER_RESPONSE:-206}"
-        fi
-        exit 0 ;;
-      *) exit 7 ;;
-    esac
-    printf '200' ;;
+    if [ "$digest" = "${MISSING_BLOB:-}" ]; then
+      [ "$write_status" = false ] || printf '404'
+      [ "$fail_http" = false ] || exit 22
+      exit 0
+    fi
+    [ -f "$blob" ] || exit 7
+    status=200
+    if [ "$range" = 0-0 ]; then
+      status=206
+      head -c 1 "$blob" > "${out:-/dev/stdout}" || exit 7
+    elif [ "$digest" = "${CORRUPT_BLOB:-}" ]; then
+      head -c 1 "$blob" > "${out:-/dev/stdout}" || exit 7
+    else
+      cat "$blob" > "${out:-/dev/stdout}" || exit 7
+      # A transfer error must fail even if every byte arrived before curl reported it.
+      [ "$digest" != "${FAILED_TRANSFER_BLOB:-}" ] || exit 18
+    fi
+    [ "$write_status" = false ] || printf '%s' "$status" ;;
   *) exit 7 ;;
 esac
 REGISTRY
@@ -398,12 +409,18 @@ verify_registry() {
   EXPECTED_PLATFORMS="$1" CURL="$registry" "$root/scripts/ci/verify-image.sh" getbusbar/busbar "$2" 1 0
 }
 t "image verifier accepts both expected platforms" verify_registry linux/amd64,linux/arm64 both
-LAYER_RESPONSE=200 t "image verifier accepts a server that ignores byte ranges" verify_registry linux/amd64,linux/arm64 both
-LAYER_RESPONSE=empty t "image verifier retries empty layers with a plain GET" verify_registry linux/amd64,linux/arm64 both
-out=$(ARM_LAYER_GET_MISSING=1 verify_registry linux/amd64,linux/arm64 both 2>&1); rc=$?
+REGISTRY_LAYERS=empty-blob t "image verifier accepts an empty layer with the correct digest" verify_registry linux/amd64,linux/arm64 both
+blob_url=https://registry-1.docker.io/v2/getbusbar/busbar/blobs/$arm_layer
+t "corrupt layer fixture serves HEAD 200" test "$(CORRUPT_BLOB=$arm_layer "$registry" --disable --location --head -o /dev/null -w '%{http_code}' "$blob_url")" = 200
+t "corrupt layer fixture serves range GET 206" test "$(CORRUPT_BLOB=$arm_layer "$registry" --disable --location --range 0-0 -o /dev/null -w '%{http_code}' "$blob_url")" = 206
+out=$(CORRUPT_BLOB=$arm_layer verify_registry linux/amd64,linux/arm64 both 2>&1); rc=$?
 printf '%s\n' "$out" > "$tmp/verify.log"
-t "image verifier rejects an arm64 layer when HEAD succeeds but GET fails" test "$rc" -ne 0
-t "image verifier reports the arm64 layer GET status" has "$tmp/verify.log" "HTTP 200/blob-missing/404"
+t "image verifier rejects a truncated full GET despite HEAD and range success" test "$rc" -ne 0
+t "image verifier reports the layer digest mismatch" has "$tmp/verify.log" "HTTP 200/blob-invalid"
+out=$(FAILED_TRANSFER_BLOB=$arm_layer verify_registry linux/amd64,linux/arm64 both 2>&1); rc=$?
+printf '%s\n' "$out" > "$tmp/verify.log"
+t "image verifier rejects a transfer error with matching bytes" test "$rc" -ne 0
+t "image verifier reports the transfer error" has "$tmp/verify.log" "HTTP 200/blob-missing"
 out=$(verify_registry linux/amd64,linux/arm64 missing-platform 2>&1); rc=$?
 printf '%s\n' "$out" > "$tmp/verify.log"
 t "image verifier rejects HTTP 200 with a missing platform" test "$rc" -ne 0
@@ -413,17 +430,19 @@ printf '%s\n' "$out" > "$tmp/verify.log"
 t "image verifier rejects an arm64 child with an amd64 config" test "$rc" -ne 0
 t "image verifier reports the child config platform mismatch" has "$tmp/verify.log" "HTTP 200/platform-mismatch"
 t "image verifier reads the platform from single-manifest image config" verify_registry linux/amd64 single
-missing_amd_layer=sha256:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd
-missing_arm_layer=sha256:eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee
 for manifest_mode in both single; do
   case "$manifest_mode" in
-    both) expected=linux/amd64,linux/arm64; missing=$missing_arm_layer ;;
-    single) expected=linux/amd64; missing=$missing_amd_layer ;;
+    both) expected=linux/amd64,linux/arm64; missing=$arm_layer; config=$arm_config ;;
+    single) expected=linux/amd64; missing=$amd_layer; config=$amd_config ;;
   esac
   out=$(MISSING_BLOB="$missing" verify_registry "$expected" "$manifest_mode" 2>&1); rc=$?
   printf '%s\n' "$out" > "$tmp/verify.log"
   t "image verifier rejects missing layer in $manifest_mode" test "$rc" -ne 0
-  t "image verifier reports missing layer status in $manifest_mode" has "$tmp/verify.log" "HTTP 200/blob-missing/404"
+  t "image verifier reports missing layer status in $manifest_mode" has "$tmp/verify.log" "HTTP 200/blob-missing"
+  out=$(CORRUPT_BLOB="$config" verify_registry "$expected" "$manifest_mode" 2>&1); rc=$?
+  printf '%s\n' "$out" > "$tmp/verify.log"
+  t "image verifier rejects a config digest mismatch in $manifest_mode" test "$rc" -ne 0
+  t "image verifier reports a config digest mismatch in $manifest_mode" has "$tmp/verify.log" "HTTP 200/blob-invalid"
   for invalid in empty malformed unbounded; do
     out=$(REGISTRY_LAYERS="$invalid" verify_registry "$expected" "$manifest_mode" 2>&1); rc=$?
     printf '%s\n' "$out" > "$tmp/verify.log"
@@ -459,23 +478,23 @@ if command -v helm >/dev/null 2>&1; then
   t "e2e mismatched config prevents chart repository requests" test ! -e "$tmp/store/.requests"
 
   out=$(publish VERIFY_IMAGE_BIN= REGISTRY="$registry" REGISTRY_INDEX=both \
-    ARM_LAYER_GET_MISSING=1 PATH="$tmp/no-wait:$PATH"); rc=$?
+    CORRUPT_BLOB="$arm_layer" PATH="$tmp/no-wait:$PATH"); rc=$?
   printf '%s\n' "$out" > "$tmp/publish.log"
-  t "e2e refuses publish when the arm64 layer serves HEAD but fails GET" test "$rc" -ne 0
-  t "e2e reports the arm64 layer GET status" has "$tmp/publish.log" "HTTP 200/blob-missing/404"
+  t "e2e refuses publish when a truncated full GET follows successful HEAD and range requests" test "$rc" -ne 0
+  t "e2e reports the arm64 layer digest mismatch" has "$tmp/publish.log" "HTTP 200/blob-invalid"
   t "e2e reports the default image verification failure" has "$tmp/publish.log" "default image verification failed"
   t "e2e arm64 layer GET failure prevents chart repository requests" test ! -e "$tmp/store/.requests"
 
   for manifest_mode in both single; do
     case "$manifest_mode" in
-      both) expected=linux/amd64,linux/arm64; missing=$missing_arm_layer ;;
-      single) expected=linux/amd64; missing=$missing_amd_layer ;;
+      both) expected=linux/amd64,linux/arm64; missing=$arm_layer ;;
+      single) expected=linux/amd64; missing=$amd_layer ;;
     esac
     out=$(publish VERIFY_IMAGE_BIN= REGISTRY="$registry" REGISTRY_INDEX="$manifest_mode" \
       EXPECTED_PLATFORMS="$expected" MISSING_BLOB="$missing" PATH="$tmp/no-wait:$PATH"); rc=$?
     printf '%s\n' "$out" > "$tmp/publish.log"
     t "e2e refuses publish for missing layer in $manifest_mode" test "$rc" -ne 0
-    t "e2e reports missing layer status in $manifest_mode" has "$tmp/publish.log" "HTTP 200/blob-missing/404"
+    t "e2e reports missing layer status in $manifest_mode" has "$tmp/publish.log" "HTTP 200/blob-missing"
     t "e2e reports image verification failure in $manifest_mode" has "$tmp/publish.log" "default image verification failed"
     t "e2e missing layer in $manifest_mode prevents chart repository requests" test ! -e "$tmp/store/.requests"
   done
