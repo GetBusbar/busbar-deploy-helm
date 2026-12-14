@@ -457,3 +457,23 @@ tests:
     asserts:
       - hasDocuments:
           count: 1
+  - it: blocks a live governance StatefulSet rename while an old StatefulSet exists even with no pods
+    template: statefulset.yaml
+    release: *handoff-release
+    set:
+      governance.enabled: true
+      governance.statefulSetNameOverride: new-name
+    kubernetesProvider:
+      scheme: *handoff-scheme
+      objects:
+        - apiVersion: apps/v1
+          kind: StatefulSet
+          metadata:
+            name: old-name
+            namespace: handoff-test
+            labels:
+              app.kubernetes.io/instance: handoff
+              app.kubernetes.io/name: busbar
+    asserts:
+      - failedTemplate:
+          errorPattern: workload rename requires governance.workloadPaused=true.*StatefulSet old-name

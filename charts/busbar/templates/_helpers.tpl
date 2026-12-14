@@ -290,15 +290,17 @@ so a longer name renders but never creates a pod.
 {{- $deployment := include "busbar.fullname" . -}}
 {{- $statefulSet := include "busbar.statefulSetName" . -}}
 {{- $governance := .Values.governance.enabled -}}
-{{- $kind := ternary "Deployment" "StatefulSet" $governance -}}
-{{- range (lookup "apps/v1" $kind .Release.Namespace "").items -}}
-{{- $labels := .metadata.labels | default dict -}}
-{{- if and (eq (get $labels "app.kubernetes.io/instance") $.Release.Name) (hasKey $labels "app.kubernetes.io/name") -}}
-{{- fail (printf "governance mode switch requires governance.workloadPaused=true in the outgoing mode and deletion of the outgoing %s %s and its pods before continuing" $kind .metadata.name) -}}
-{{- end -}}
-{{- end -}}
 {{- $targetKind := ternary "StatefulSet" "Deployment" $governance -}}
 {{- $targetName := ternary $statefulSet $deployment $governance -}}
+{{- range $kind := list "Deployment" "StatefulSet" -}}
+{{- range (lookup "apps/v1" $kind $.Release.Namespace "").items -}}
+{{- $labels := .metadata.labels | default dict -}}
+{{- if and (eq (get $labels "app.kubernetes.io/instance") $.Release.Name) (hasKey $labels "app.kubernetes.io/name") (or (ne $kind $targetKind) (ne .metadata.name $targetName)) -}}
+{{- $reason := ternary "governance mode switch" "workload rename" (ne $kind $targetKind) -}}
+{{- fail (printf "%s requires governance.workloadPaused=true in the outgoing mode and deletion of the outgoing %s %s and its pods before continuing" $reason $kind .metadata.name) -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
 {{- $target := lookup "apps/v1" $targetKind .Release.Namespace $targetName -}}
 {{- $targetMetadata := get $target "metadata" | default dict -}}
 {{- $targetLabels := get $targetMetadata "labels" | default dict -}}
