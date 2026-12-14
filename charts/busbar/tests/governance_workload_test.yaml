@@ -372,6 +372,8 @@ tests:
   - it: blocks a live upgrade during a locked rollback
     template: statefulset.yaml
     release: *handoff-release
+    set:
+      governance.handoffHolder: rollback-holder
     kubernetesProvider:
       scheme: *handoff-scheme
       objects:
@@ -382,6 +384,8 @@ tests:
             namespace: handoff-test
             annotations:
               busbar.dev/handoff-operation: rollback
+          spec:
+            holderIdentity: rollback-holder
     asserts:
       - failedTemplate:
           errorPattern: upgrade blocked by handoff Lease handoff-handoff
@@ -402,10 +406,10 @@ tests:
     asserts:
       - failedTemplate:
           errorPattern: upgrade blocked by handoff Lease handoff-handoff
-  - it: resumes the governance workload during a locked upgrade
+  - it: blocks an ordinary live upgrade during a locked upgrade
     template: statefulset.yaml
     release: *handoff-release
-    kubernetesProvider:
+    kubernetesProvider: &locked-upgrade-provider
       scheme: *handoff-scheme
       objects:
         - apiVersion: coordination.k8s.io/v1
@@ -415,6 +419,8 @@ tests:
             namespace: handoff-test
             annotations:
               busbar.dev/handoff-operation: upgrade
+          spec:
+            holderIdentity: upgrade-holder
         - apiVersion: apps/v1
           kind: Deployment
           metadata:
@@ -430,6 +436,24 @@ tests:
           metadata:
             name: unrelated
             namespace: other-namespace
+    asserts:
+      - failedTemplate:
+          errorPattern: upgrade blocked by handoff Lease handoff-handoff
+  - it: blocks a live upgrade with a different holder identity
+    template: statefulset.yaml
+    release: *handoff-release
+    set:
+      governance.handoffHolder: stale-holder
+    kubernetesProvider: *locked-upgrade-provider
+    asserts:
+      - failedTemplate:
+          errorPattern: upgrade blocked by handoff Lease handoff-handoff
+  - it: resumes the governance workload for the active upgrade holder
+    template: statefulset.yaml
+    release: *handoff-release
+    set:
+      governance.handoffHolder: upgrade-holder
+    kubernetesProvider: *locked-upgrade-provider
     asserts:
       - hasDocuments:
           count: 1
