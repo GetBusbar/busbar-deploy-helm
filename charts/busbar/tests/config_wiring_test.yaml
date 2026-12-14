@@ -284,3 +284,10 @@ tests:
       - notMatchRegex:
           path: data["config.yaml"]
           pattern: 'module: memory'
+  - it: rejects nonempty inline config missing a providers mapping
+    values: [../ci/default-values.yaml]
+    set:
+      config.providers: null
+    asserts:
+      - failedTemplate:
+          errorPattern: inline `config` must include a `providers` mapping
