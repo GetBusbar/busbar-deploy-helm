@@ -1,4 +1,17 @@
 {{- if .Values.podDisruptionBudget.enabled -}}
+{{- $min := .Values.podDisruptionBudget.minAvailable -}}
+{{- $replicas := int .Values.replicaCount -}}
+{{- if .Values.governance.enabled -}}
+{{- $replicas = 1 -}}
+{{- else if .Values.autoscaling.enabled -}}
+{{- $replicas = int .Values.autoscaling.minReplicas -}}
+{{- end -}}
+{{- $minStr := trim (toString $min) -}}
+{{- if regexMatch "^[0-9]+$" $minStr -}}
+{{- if ge (int $min) $replicas -}}
+{{- fail (printf "podDisruptionBudget.minAvailable (%d) must be less than the effective replica count (%d) so node drains are not permanently blocked" (int $min) $replicas) -}}
+{{- end -}}
+{{- end -}}
 apiVersion: policy/v1
 kind: PodDisruptionBudget
 metadata:

@@ -31,6 +31,12 @@ fi
 
 request_timeout=${KUBECTL_REQUEST_TIMEOUT:-30s}
 [[ $request_timeout =~ ^[1-9][0-9]*[smh]$ ]] || request_timeout=30s
+for tool in jq "$KUBECTL"; do
+  if ! command -v "$tool" >/dev/null 2>&1; then
+    echo "handoff preflight: required tool '$tool' not found on PATH" >&2
+    exit 1
+  fi
+done
 if ! resources=$("$KUBECTL" "${kube_args[@]}" --namespace "$namespace" "--request-timeout=$request_timeout" get deployments,statefulsets,pods \
   --selector "app.kubernetes.io/instance=$release" --output json); then
   echo "handoff preflight: kubectl could not verify '$release' in namespace '$namespace' in context '$kube_context'" >&2
