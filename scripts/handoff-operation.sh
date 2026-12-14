@@ -51,15 +51,18 @@ if ! [[ ${#namespace} -le 63 && $namespace =~ ^$label$ && ${#release} -le 53 && 
 fi
 
 kubectl_bin=${KUBECTL:-kubectl}
-kube_args+=(--namespace "$namespace")
+request_timeout=${KUBECTL_REQUEST_TIMEOUT:-30s}
+[[ $request_timeout =~ ^[1-9][0-9]*[smh]$ ]] || request_timeout=30s
+kube_args+=(--namespace "$namespace" "--request-timeout=$request_timeout")
 lease="handoff-$release"
+holder_id="$operation-$$-$RANDOM-$RANDOM"
 acquired=0
 interrupted=0
 release_lease() {
   local status=$?
   trap '' HUP INT TERM
   if [[ $acquired == 1 ]] && ! "$kubectl_bin" "${kube_args[@]}" delete leases.coordination.k8s.io "$lease" >/dev/null; then
-    echo "handoff $operation: warning: could not delete Lease '$lease' in namespace '$namespace' (context '${target[1]}')" >&2
+    echo "handoff $operation: warning: could not delete Lease '$lease' in namespace '$namespace' (context '${target[1]}', holder '$holder_id')" >&2
   fi
   exit "$status"
 }
@@ -77,12 +80,12 @@ metadata:
   annotations:
     busbar.dev/handoff-operation: $operation
 spec:
-  holderIdentity: "$operation-$$-$RANDOM-$RANDOM"
+  holderIdentity: "$holder_id"
 LEASE
 then
   acquired=1
 else
-  echo "handoff $operation: could not acquire Lease '$lease' in namespace '$namespace' (context '${target[1]}')" >&2
+  echo "handoff $operation: could not acquire Lease '$lease' in namespace '$namespace' (context '${target[1]}', holder '$holder_id')" >&2
   exit 1
 fi
 trap 'exit 129' HUP

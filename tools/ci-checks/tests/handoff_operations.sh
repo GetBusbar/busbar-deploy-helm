@@ -6,6 +6,7 @@ work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 export KUBECTL="$work/kubectl" HELM="$work/mock-helm" HANDOFF_TEST_DIR="$work"
 export TARGET_KUBECONFIG="$work/target kubeconfig"
+unset KUBECTL_REQUEST_TIMEOUT
 cat > "$KUBECTL" <<'STUB'
 #!/usr/bin/env bash
 set -euo pipefail
@@ -16,8 +17,8 @@ if [[ ${REQUIRE_KUBECONFIG:-0} == 1 ]]; then
   [[ $1 == --kubeconfig && $2 == "$TARGET_KUBECONFIG" ]] || exit 2
   shift 2
 fi
-[[ $1 == --namespace && $2 == handoff-test ]] || exit 2
-shift 2
+[[ $1 == --namespace && $2 == handoff-test && $3 == "--request-timeout=${EXPECTED_REQUEST_TIMEOUT:-30s}" ]] || exit 2
+shift 3
 case "$1" in
   create)
     [[ $# == 3 && $2 == -f && $3 == - ]] || exit 2
@@ -30,6 +31,7 @@ case "$1" in
        $manifest == *"holderIdentity: \"$EXPECTED_OPERATION-"* ]] || exit 2
     printf 'create %s\n' "$EXPECTED_OPERATION" >> events
     if ! mkdir lease 2>/dev/null; then
+      printf '%s\n' "$manifest" > rejected-lease
       echo 'AlreadyExists' >&2
       exit 1
     fi
@@ -96,8 +98,11 @@ for operation in rollback upgrade; do
     target=(--kube-context target-cluster)
     if [[ $with_config == 1 ]]; then
       target+=(--kubeconfig "$TARGET_KUBECONFIG")
+      KUBECTL_REQUEST_TIMEOUT=45s EXPECTED_REQUEST_TIMEOUT=45s REQUIRE_KUBECONFIG=1 \
+        run_handoff "$operation" "$destination" --wait --timeout 2m
+    else
+      run_handoff "$operation" "$destination" --wait --timeout 2m
     fi
-    REQUIRE_KUBECONFIG=$with_config run_handoff "$operation" "$destination" --wait --timeout 2m
     expect_events "create $operation" preflight "helm $operation" delete
     [[ ! -e $work/lease ]]
     printf '%s\n' "$operation" "$release" "$destination" --namespace "$namespace" \
@@ -123,7 +128,9 @@ for operation in rollback upgrade; do
   rm -f "$work/events"
   status=0
   output=$(HELM_STATUS=19 DELETE_ERROR=1 run_handoff "$operation" "$destination" 2>&1) || status=$?
-  [[ $status == 19 && $output == *"warning: could not delete Lease 'handoff-team.prod'"* ]]
+  holder_id=$(sed -n 's/^  holderIdentity: "\(.*\)"$/\1/p' "$work/lease/manifest")
+  [[ $status == 19 && -n $holder_id &&
+     $output == *"warning: could not delete Lease 'handoff-team.prod'"*"holder '$holder_id'"* ]]
   expect_events "create $operation" preflight "helm $operation" delete
   rm -r "$work/lease"
 done
@@ -141,7 +148,9 @@ done
 cp "$work/lease/manifest" "$work/first-lease"
 status=0
 output=$(run_handoff upgrade "$chart" 2>&1) || status=$?
-[[ $status == 1 && $output == *AlreadyExists* && $output == *'could not acquire Lease'* ]]
+holder_id=$(sed -n 's/^  holderIdentity: "\(.*\)"$/\1/p' "$work/rejected-lease")
+[[ $status == 1 && -n $holder_id && $output == *AlreadyExists* &&
+   $output == *'could not acquire Lease'*"holder '$holder_id'"* ]]
 expect_events 'create rollback' preflight 'helm rollback' 'create upgrade'
 cmp "$work/first-lease" "$work/lease/manifest"
 kill -TERM "$first"

@@ -63,10 +63,13 @@ and `cargo test --manifest-path tools/ci-checks/Cargo.toml` (the `bump-chart` re
 configures [chart-testing](https://github.com/helm/chart-testing) lint and install runs against the
 `charts/busbar/ci/*-values.yaml` fixtures.
 
-GitLab push and merge-request pipelines run `chart-tests` (`helm lint --strict` and `helm template` over every `ci/*-values.yaml` fixture, the Helm template unit tests and
-Python checks). The build container requests 256 MiB and is capped at 256 MiB: the
-full suite measured a 186 MiB cgroup peak with no memory pressure events in job
-190857. CI retains peak/event telemetry for growth investigations. Real installation is a separate, outstanding qualification: start a web
+GitLab push and merge-request pipelines run `chart-tests` on a native Mac runner.
+The job runs Helm unit tests, `helm lint --strict` and `helm template` over all
+`ci/*-values.yaml` fixtures, shell and Ruby harnesses, and Rust formatting and
+tests for `tools/ci-checks`.
+Historically, containerized job 190857 had a 256 MiB limit and measured a
+186 MiB cgroup peak with zero memory pressure events.
+For real installation testing, start a web
 pipeline with `RUN_CHART_INSTALL=true`, then play `chart-install`. It creates a kind
 cluster and runs `helm install --wait` and `helm test` for the default, governance,
 and mutable fixtures. It requires privileged Docker on an arm runner; the current

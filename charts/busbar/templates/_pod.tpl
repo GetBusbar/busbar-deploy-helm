@@ -33,6 +33,11 @@ metadata:
     {{- end }}
     {{- end }}
     {{- with .Values.podAnnotations }}
+    {{- range $key := list "checksum/config" "checksum/secret" }}
+    {{- if hasKey $.Values.podAnnotations $key }}
+    {{- fail (printf "podAnnotations must not set reserved chart-managed key %q" $key) }}
+    {{- end }}
+    {{- end }}
     {{- toYaml . | nindent 4 }}
     {{- end }}
 spec:

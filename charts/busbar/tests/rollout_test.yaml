@@ -76,3 +76,20 @@ tests:
           path: spec.template.metadata.annotations["checksum/config"]
       - notExists:
           path: spec.template.metadata.annotations["checksum/secret"]
+  - it: rejects a custom config checksum annotation
+    template: deployment.yaml
+    set:
+      podAnnotations:
+        checksum/config: custom
+    asserts:
+      - failedTemplate:
+          errorMessage: 'podAnnotations must not set reserved chart-managed key "checksum/config"'
+  - it: rejects a custom secret checksum annotation even with reload disabled
+    template: deployment.yaml
+    set:
+      reloadOnConfigChange: false
+      podAnnotations:
+        checksum/secret: custom
+    asserts:
+      - failedTemplate:
+          errorMessage: 'podAnnotations must not set reserved chart-managed key "checksum/secret"'
