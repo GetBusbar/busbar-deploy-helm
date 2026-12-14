@@ -494,6 +494,16 @@ tests:
     kubernetesProvider:
       scheme: *handoff-scheme
       objects:
+        - apiVersion: apps/v1
+          kind: Deployment
+          metadata:
+            name: unrelated
+            namespace: other-namespace
+        - apiVersion: apps/v1
+          kind: StatefulSet
+          metadata:
+            name: unrelated
+            namespace: other-namespace
         - apiVersion: v1
           kind: Pod
           metadata:
@@ -526,6 +536,11 @@ tests:
       scheme: *handoff-scheme
       objects:
         - apiVersion: apps/v1
+          kind: StatefulSet
+          metadata:
+            name: unrelated
+            namespace: other-namespace
+        - apiVersion: apps/v1
           kind: Deployment
           metadata:
             name: fixed-workload
@@ -538,6 +553,11 @@ tests:
               matchLabels:
                 app.kubernetes.io/instance: handoff
                 app.kubernetes.io/name: old-name
+        - apiVersion: v1
+          kind: Pod
+          metadata:
+            name: unrelated
+            namespace: other-namespace
     asserts:
       - failedTemplate:
           errorPattern: existing Deployment fixed-workload has different selector labels.*restore the original selector labels
