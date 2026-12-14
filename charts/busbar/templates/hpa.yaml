@@ -11,7 +11,7 @@
 {{- $cpu = trim (toString (index $limits "cpu")) -}}
 {{- end -}}
 {{- /* Kubernetes resource.Quantity grammar: positive decimal/exponent quantity (at least one 1-9 digit in mantissa). */ -}}
-{{- if not (regexMatch "^\\+?(([0-9]*[1-9][0-9]*(\\.[0-9]*)?)|([0-9]*\\.[0-9]*[1-9][0-9]*))([eE][+-]?[0-9]+|[nmkMGTPE]|Ki|Mi|Gi|Ti|Pi|Ei)?$" $cpu) -}}
+{{- if not (regexMatch "^\\+?(([0-9]*[1-9][0-9]*(\\.[0-9]*)?)|([0-9]*\\.[0-9]*[1-9][0-9]*))([eE][+-]?[0-9]+|[unmkMGTPE]|Ki|Mi|Gi|Ti|Pi|Ei)?$" $cpu) -}}
 {{- fail "autoscaling.enabled with CPU utilization requires a positive resources.requests.cpu (or resources.limits.cpu)" -}}
 {{- end -}}
 {{- $fullName := include "busbar.fullname" . -}}

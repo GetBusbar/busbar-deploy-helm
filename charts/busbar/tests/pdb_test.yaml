@@ -36,3 +36,62 @@ tests:
     asserts:
       - failedTemplate:
           errorPattern: must be less than the effective replica count
+  - it: rounds 50% up to one in single-replica governance mode
+    set:
+      governance.enabled: true
+      podDisruptionBudget.enabled: true
+      podDisruptionBudget.minAvailable: "50%"
+    asserts:
+      - failedTemplate:
+          errorPattern: effective replica count \(1\) after rounding to 1 pods
+  - it: rejects 100% on two replicas
+    set:
+      replicaCount: 2
+      podDisruptionBudget.enabled: true
+      podDisruptionBudget.minAvailable: "100%"
+    asserts:
+      - failedTemplate:
+          errorPattern: effective replica count \(2\) after rounding to 2 pods
+  - it: permits 50% on two replicas
+    set:
+      replicaCount: 2
+      podDisruptionBudget.enabled: true
+      podDisruptionBudget.minAvailable: "50%"
+    asserts:
+      - equal:
+          path: spec.minAvailable
+          value: "50%"
+  - it: uses the HPA minimum even when replicaCount is higher
+    set:
+      replicaCount: 2
+      autoscaling.enabled: true
+      autoscaling.minReplicas: 1
+      resources.requests.cpu: 100m
+      podDisruptionBudget.enabled: true
+      podDisruptionBudget.minAvailable: "50%"
+    asserts:
+      - failedTemplate:
+          errorPattern: effective replica count \(1\) after rounding to 1 pods
+  - it: permits 0% on one replica
+    set:
+      replicaCount: 1
+      podDisruptionBudget.enabled: true
+      podDisruptionBudget.minAvailable: "0%"
+    asserts:
+      - equal:
+          path: spec.minAvailable
+          value: "0%"
+  - it: rejects percentages above 100%
+    set:
+      podDisruptionBudget.enabled: true
+      podDisruptionBudget.minAvailable: "101%"
+    asserts:
+      - failedTemplate:
+          errorPattern: exceeds 100% and blocks voluntary node drains
+  - it: rejects malformed percentages
+    set:
+      podDisruptionBudget.enabled: true
+      podDisruptionBudget.minAvailable: "5.5%"
+    asserts:
+      - failedTemplate:
+          errorPattern: must be a non-negative integer or a percentage

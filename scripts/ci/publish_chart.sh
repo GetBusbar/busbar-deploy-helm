@@ -124,13 +124,6 @@ archive_manifest() (
   done < "$2.sorted"
 )
 
-helm package "$root/charts/busbar" --destination "$out" >/dev/null
-[ -f "$out/busbar-$version.tgz" ] || fail "helm package did not produce busbar-$version.tgz"
-
-archive="busbar-$version.tgz"
-image=$(archive_image "$out/$archive") || exit 1
-"$verify_image" "${image%:*}" "${image##*:}" || fail "default image verification failed for $image"
-
 mkdir "$out/pkg" "$out/old"
 code=$(read_status --output "$out/old/index.yaml" "$base/index.yaml") || exit 1
 if [ "$code" = 200 ] && awk -v version="$version" '
@@ -141,6 +134,13 @@ if [ "$code" = 200 ] && awk -v version="$version" '
 ' "$out/old/index.yaml"; then
   fail "refusing: chart $version is already published"
 fi
+
+helm package "$root/charts/busbar" --destination "$out" >/dev/null
+[ -f "$out/busbar-$version.tgz" ] || fail "helm package did not produce busbar-$version.tgz"
+
+archive="busbar-$version.tgz"
+image=$(archive_image "$out/$archive") || exit 1
+"$verify_image" "${image%:*}" "${image##*:}" || fail "default image verification failed for $image"
 
 archive_status=$(status "$base/$archive") || exit 1
 if [ "$archive_status" = 200 ]; then

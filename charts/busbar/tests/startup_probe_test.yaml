@@ -12,6 +12,9 @@ tests:
             periodSeconds: 10
             timeoutSeconds: 1
             failureThreshold: 95
+      - equal:
+          path: spec.progressDeadlineSeconds
+          value: 1070
   - it: defaults a nil startupProbe on upgrade from an earlier chart
     template: deployment.yaml
     release:
@@ -52,6 +55,9 @@ tests:
       - equal:
           path: spec.template.spec.containers[0].startupProbe.failureThreshold
           value: 102
+      - equal:
+          path: spec.progressDeadlineSeconds
+          value: 1140
   - it: failureThreshold x periodSeconds covers the budget for another period
     template: deployment.yaml
     set:
@@ -61,6 +67,9 @@ tests:
       - equal:
           path: spec.template.spec.containers[0].startupProbe.failureThreshold
           value: 30
+      - equal:
+          path: spec.progressDeadlineSeconds
+          value: 600
   - it: probes over HTTPS when the data listener has TLS
     template: deployment.yaml
     set:

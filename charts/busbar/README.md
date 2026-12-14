@@ -21,7 +21,12 @@ helm repo update
 helm install my-busbar busbar/busbar -f my-values.yaml
 ```
 
-The data listener needs one explicit choice: `--set dataTLS.enabled=true,dataTLS.existingSecret=<secret>` (busbar serves TLS) or `--set dataTLS.acceptPlaintext=true` (TLS ends at your Service/Ingress/mesh); with neither, the render fails.
+To serve TLS from busbar, set `dataTLS.enabled=true,dataTLS.existingSecret=<secret>`.
+To accept plaintext at the pod listener, set `dataTLS.acceptPlaintext=true`.
+The chart requires one of these choices. The ClusterIP Service forwards TCP.
+An external Ingress, gateway, or service mesh can terminate TLS for client traffic
+and forward plaintext through the ClusterIP Service to the pod.
+`dataTLS.plaintextReason` records the operator's acceptance of plaintext on the pod listener.
 
 `config` is **required and has no default.** busbar is a gateway in front of upstream LLM
 providers, and it exits 1 at boot without a `providers` map
@@ -100,8 +105,8 @@ alone cannot see the change.
 The admin plane is **not exposed** by default. To reach it cluster-wide, set
 `service.admin.enabled=true` — which binds `admin_listen: 0.0.0.0:8081`. Because of the boot-guard
 you must ALSO enable `adminTLS.enabled=true` (mTLS, ideally via cert-manager). There is no
-insecure waiver. Set `adminTLS.clientCASecret` to a Secret containing the client trust bundle
-as `ca.crt`, including when cert-manager issues the server certificate.
+insecure waiver. Set `adminTLS.clientCASecret` to a trust-bundle-only Secret containing
+`ca.crt`, including when cert-manager issues the server certificate. The pod mounts only `ca.crt`.
 
 If you enable the admin Service without it, the chart **fails the render** with a clear message.
 
@@ -153,7 +158,7 @@ scripts/handoff-rollback.sh --kube-context <context> --kubeconfig <path> <namesp
 
 Both `handoff-upgrade.sh` and `handoff-rollback.sh` require `create`, `get`, and
 `delete` on `leases.coordination.k8s.io` in the release namespace. They check
-these permissions before creating the Lease. On a live upgrade the Helm identity
+these permissions before creating the Lease. On a live install or upgrade the Helm identity
 also needs `get` on `leases.coordination.k8s.io` in the release namespace.
 The chart rejects a live upgrade while a Lease exists with any operation other
 than `upgrade`. If a Lease is left behind after an interrupted operation or failed
@@ -166,16 +171,17 @@ before creating the Lease. It reads the local schema when available, using
 `tar` for a packaged chart. For other targets, it reads the chart defaults using
 `helm show values` and Ruby.
 
-On a live, unpaused upgrade, the chart rejects rendering if any opposite-kind
+On a live, unpaused install or upgrade, the chart rejects rendering if any outgoing
 controller carries the release's selector labels, even if its name differs from
 the incoming values. It then checks the target controller by name and ownership.
 The Helm identity needs `list` on `deployments`, `statefulsets`, and `pods` in the
 release namespace, plus `get` on `deployments` and `statefulsets` for the target lookup.
-When no owned target controller exists, rendering rejects the resume while a
-workload pod with the release's selector labels still exists, including terminating
-pods and pods created by older chart versions. Fresh installs skip all handoff lookups,
-and paused upgrades check only the Lease. The guard runs during rendering without
-lifecycle hooks.
+A live install, or an upgrade without an active, owned target controller, rejects
+rendering while any workload pod with the release's selector labels still exists.
+This includes terminating pods and pods created by older chart versions. An existing
+target must use the same app name and release instance in its selector. An active
+handoff Lease blocks installs. Paused operations check only the Lease. Offline
+renders proceed when the lookups return empty results.
 
 Confirm pod termination in step 2 using the outgoing names, especially if naming
 values change or the target chart predates the guard. Direct `helm rollback`
@@ -344,7 +350,7 @@ adminTLS:
     issuerRef:
       name: busbar-ca
       kind: ClusterIssuer
-  clientCASecret: busbar-admin-client-ca   # Secret with ca.crt the admin clients chain to
+  clientCASecret: busbar-admin-client-ca   # trust-bundle-only Secret with ca.crt
 networkPolicy:
   enabled: true
   admin:
@@ -404,7 +410,7 @@ networkPolicy:
 | `adminTLS.certManager.issuerRef.name` | cert-manager issuer name | `""` |
 | `adminTLS.certManager.issuerRef.kind` | cert-manager issuer kind | `Issuer` |
 | `adminTLS.existingSecret` | Existing admin server cert Secret | `""` |
-| `adminTLS.clientCASecret` | Secret with client CA bundle (`ca.crt`), required for an exposed admin listener | `""` |
+| `adminTLS.clientCASecret` | Trust-bundle-only Secret for an exposed admin listener. Only `ca.crt` is mounted | `""` |
 | `dataTLS.enabled` | Terminate TLS on the data listener | `false` |
 | `dataTLS.existingSecret` | Existing data TLS cert Secret | `""` |
 | `ingress.enabled` | Create a data-plane Ingress | `false` |

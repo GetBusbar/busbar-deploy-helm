@@ -61,6 +61,11 @@ case "$1" in
       [[ $# == 5 && $3 == handoff-team.prod && $4 == -o && $5 == json && -s lease/manifest ]] || exit 2
       printf 'get lease\n' >> events
       [[ ${GET_ERROR:-0} == 0 ]] || exit 1
+      if [[ ${GET_ERROR_ONCE:-0} == 1 && ! -e transient-get ]]; then
+        touch transient-get
+        echo 'Lease GET failed temporarily' >&2
+        exit 1
+      fi
       ruby -ryaml -rjson -e '
         lease = YAML.safe_load(STDIN.read)
         lease["metadata"] ||= {}
@@ -246,11 +251,23 @@ for operation in rollback upgrade; do
   expect_events "create $operation" preflight "helm $operation" 'get lease' delete
   rm -r "$work/lease"
 
+  rm -f "$work/events" "$work/transient-get"
+  status=0
+  output=$(CREATE_RESPONSE_LOST=1 GET_ERROR_ONCE=1 HANDOFF_RECONCILE_INTERVAL=0 \
+    run_handoff "$operation" "$destination" 2>&1) || status=$?
+  [[ $status == 1 && $output == *'Lease create response lost'*'Lease GET failed temporarily'*'releasing the confirmed Lease'* &&
+     ! -e $work/lease ]]
+  expect_events "create $operation" 'get lease' 'get lease' delete
+
   rm -f "$work/events"
   status=0
-  output=$(CREATE_RESPONSE_LOST=1 run_handoff "$operation" "$destination" 2>&1) || status=$?
-  [[ $status == 1 && $output == *'Lease create response lost'* && ! -e $work/lease ]]
-  expect_events "create $operation" 'get lease' 'get lease' delete
+  output=$(CREATE_RESPONSE_LOST=1 GET_ERROR=1 HANDOFF_RECONCILE_ATTEMPTS=3 HANDOFF_RECONCILE_INTERVAL=0 \
+    run_handoff "$operation" "$destination" 2>&1) || status=$?
+  holder_id=$(sed -n 's/^  holderIdentity: "\(.*\)"$/\1/p' "$work/lease/manifest")
+  [[ $status == 1 && -n $holder_id &&
+     $output == *"could not confirm ownership of Lease '$namespace/handoff-team.prod' after 3 attempts"*"'$holder_id'"* ]]
+  expect_events "create $operation" 'get lease' 'get lease' 'get lease'
+  rm -r "$work/lease"
 
   for failure in GET_ERROR REPLACE_HOLDER DELETE_ERROR REPLACE_ON_DELETE; do
     rm -f "$work/events"

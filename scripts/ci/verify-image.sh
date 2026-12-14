@@ -13,6 +13,8 @@
 #
 # Usage:   verify-image.sh <repository> <tag> [attempts] [sleep-seconds]
 # EXPECTED_PLATFORMS is a comma-separated OS/architecture list (default linux/amd64,linux/arm64).
+# Layer transfers use VERIFY_IMAGE_BLOB_SPEED_TIME (30 seconds), VERIFY_IMAGE_BLOB_SPEED_LIMIT
+# (1024 bytes/sec) and an optional VERIFY_IMAGE_BLOB_MAX_TIME (seconds).
 # Example: verify-image.sh getbusbar/busbar 1.6.0
 #
 # Self-test (proves this script goes RED as well as GREEN, before its verdict is trusted anywhere):
@@ -22,6 +24,15 @@ set -euo pipefail
 ACCEPT='application/vnd.oci.image.index.v1+json,application/vnd.oci.image.manifest.v1+json,application/vnd.docker.distribution.manifest.list.v2+json,application/vnd.docker.distribution.manifest.v2+json'
 
 export LC_ALL=C
+blob_speed_time=${VERIFY_IMAGE_BLOB_SPEED_TIME-30}
+blob_speed_limit=${VERIFY_IMAGE_BLOB_SPEED_LIMIT-1024}
+blob_max_time=${VERIFY_IMAGE_BLOB_MAX_TIME-}
+for setting in VERIFY_IMAGE_BLOB_SPEED_TIME VERIFY_IMAGE_BLOB_SPEED_LIMIT VERIFY_IMAGE_BLOB_MAX_TIME; do
+  if [[ ${!setting+x} && ! ${!setting} =~ ^[1-9][0-9]*$ ]]; then
+    echo "FAIL: $setting must be a positive integer" >&2
+    exit 2
+  fi
+done
 platforms=${EXPECTED_PLATFORMS-linux/amd64,linux/arm64}
 if ! [[ "$platforms" =~ ^[a-z0-9]+/[a-z0-9]+(,[a-z0-9]+/[a-z0-9]+)*$ ]]; then
   echo "FAIL: EXPECTED_PLATFORMS must list OS/architecture pairs" >&2
@@ -167,6 +178,14 @@ verify_tar_stream() {
 # Stream the stored bytes once, checking the archive and DiffID on the uncompressed bytes.
 verify_layer() {
   local url="$1" work="$2" digest="$3" size="$4" format="$5"
+  local transfer_timeout=$blob_max_time
+  if [ -z "$transfer_timeout" ]; then
+    # Allow about one second per MiB plus setup time, between 10 and 60 minutes.
+    transfer_timeout=$(awk -v size="$size" 'BEGIN {
+      seconds = size / 1048576 + 120
+      printf "%d", (seconds < 600 ? 600 : (seconds > 3600 ? 3600 : seconds))
+    }') || return 1
+  fi
   local count_pid tar_pid diff_pid= count sum decompressor= invalid=0
   local -a fifos=("$work/layer.fifo" "$work/tar.fifo")
   case "$format" in
@@ -193,7 +212,9 @@ verify_layer() {
   fi
   wc -c < "$work/layer.fifo" > "$work/layer.size" &
   count_pid=$!
-  if ! request --fail --location --max-time 120 -H "@$work/auth" "$url/blobs/$digest" \
+  if ! request --fail --location --max-time "$transfer_timeout" \
+      --speed-time "$blob_speed_time" --speed-limit "$blob_speed_limit" \
+      -H "@$work/auth" "$url/blobs/$digest" \
     | tee "${fifos[@]}" | shasum -a 256 > "$work/layer.sha256"; then
     # If tee failed before opening a FIFO, its reader may still be waiting.
     kill "$count_pid" "$tar_pid" ${diff_pid:+"$diff_pid"} 2>/dev/null || :

@@ -181,6 +181,11 @@ tests:
             labels:
               app.kubernetes.io/instance: handoff
               app.kubernetes.io/name: busbar
+          spec:
+            selector:
+              matchLabels:
+                app.kubernetes.io/instance: handoff
+                app.kubernetes.io/name: busbar
         - apiVersion: v1
           kind: Pod
           metadata:
@@ -480,3 +485,79 @@ tests:
     asserts:
       - failedTemplate:
           errorPattern: workload rename requires governance.workloadPaused=true.*StatefulSet old-name
+  - it: blocks a live install while an outgoing governance pod is terminating
+    template: statefulset.yaml
+    release: &handoff-install
+      name: handoff
+      namespace: handoff-test
+      upgrade: false
+    kubernetesProvider:
+      scheme: *handoff-scheme
+      objects:
+        - apiVersion: apps/v1
+          kind: Deployment
+          metadata:
+            name: unrelated
+            namespace: other-namespace
+        - apiVersion: apps/v1
+          kind: StatefulSet
+          metadata:
+            name: unrelated
+            namespace: other-namespace
+        - apiVersion: v1
+          kind: Pod
+          metadata:
+            name: handoff-busbar-0
+            namespace: handoff-test
+            deletionTimestamp: "2026-01-01T00:00:00Z"
+            labels:
+              app.kubernetes.io/instance: handoff
+              app.kubernetes.io/name: busbar
+    asserts:
+      - failedTemplate:
+          errorPattern: workload handoff requires deletion of outgoing pod handoff-busbar-0
+  - it: blocks a live install even when its supplied holder matches an upgrade Lease
+    template: statefulset.yaml
+    release: *handoff-install
+    set:
+      governance.handoffHolder: upgrade-holder
+    kubernetesProvider: *locked-upgrade-provider
+    asserts:
+      - failedTemplate:
+          errorPattern: install blocked by handoff Lease handoff-handoff
+  - it: blocks changing the app selector label of a same-named Deployment
+    template: deployment.yaml
+    release: *handoff-release
+    set:
+      governance.enabled: false
+      fullnameOverride: fixed-workload
+      nameOverride: new-name
+    kubernetesProvider:
+      scheme: *handoff-scheme
+      objects:
+        - apiVersion: apps/v1
+          kind: StatefulSet
+          metadata:
+            name: unrelated
+            namespace: other-namespace
+        - apiVersion: apps/v1
+          kind: Deployment
+          metadata:
+            name: fixed-workload
+            namespace: handoff-test
+            labels:
+              app.kubernetes.io/instance: handoff
+              app.kubernetes.io/name: old-name
+          spec:
+            selector:
+              matchLabels:
+                app.kubernetes.io/instance: handoff
+                app.kubernetes.io/name: old-name
+        - apiVersion: v1
+          kind: Pod
+          metadata:
+            name: unrelated
+            namespace: other-namespace
+    asserts:
+      - failedTemplate:
+          errorPattern: existing Deployment fixed-workload has different selector labels.*restore the original selector labels

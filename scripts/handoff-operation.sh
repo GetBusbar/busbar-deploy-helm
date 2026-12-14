@@ -71,10 +71,17 @@ for tool in jq "$kubectl_bin" "$helm_bin"; do
 done
 request_timeout=${KUBECTL_REQUEST_TIMEOUT:-30s}
 [[ $request_timeout =~ ^[1-9][0-9]*[smh]$ ]] || request_timeout=30s
+reconcile_attempts=${HANDOFF_RECONCILE_ATTEMPTS:-5}
+reconcile_interval=${HANDOFF_RECONCILE_INTERVAL:-1}
+if ! [[ $reconcile_attempts =~ ^([1-9]|10)$ && $reconcile_interval =~ ^([0-9]|10)$ ]]; then
+  echo "handoff $operation: HANDOFF_RECONCILE_ATTEMPTS must be 1..10 and HANDOFF_RECONCILE_INTERVAL must be 0..10 seconds" >&2
+  exit 2
+fi
 kube_args+=(--namespace "$namespace" "--request-timeout=$request_timeout")
 lease="handoff-$release"
 holder_id="$operation-$$-$RANDOM-$RANDOM"
 acquired=0
+reconciled_delete_options=
 interrupted=0
 
 chart_supports_handoff_holder() {
@@ -163,17 +170,22 @@ get_lease() {
   "$kubectl_bin" "${kube_args[@]}" get leases.coordination.k8s.io "$lease" -o json
 }
 
+lease_delete_options() {
+  jq -ce --arg holder "$holder_id" '
+    select(.spec.holderIdentity == $holder)
+    | .metadata
+    | select((.uid // "") != "" and (.resourceVersion // "") != "")
+    | {apiVersion: "v1", kind: "DeleteOptions", preconditions: {uid, resourceVersion}}
+  '
+}
+
 release_lease() {
   local status=$? delete_options cleanup_error=
   trap '' HUP INT TERM
   if [[ $acquired == 1 ]]; then
     # Bind the delete to the exact Lease revision whose holder we checked.
-    if ! delete_options=$(get_lease | jq -ce --arg holder "$holder_id" '
-      select(.spec.holderIdentity == $holder)
-      | .metadata
-      | select((.uid // "") != "" and (.resourceVersion // "") != "")
-      | {apiVersion: "v1", kind: "DeleteOptions", preconditions: {uid, resourceVersion}}
-    '); then
+    delete_options=$reconciled_delete_options
+    if [[ -z $delete_options ]] && ! delete_options=$(get_lease | lease_delete_options); then
       cleanup_error="could not confirm ownership of"
     elif ! "$kubectl_bin" "${kube_args[@]}" delete --raw \
       "/apis/coordination.k8s.io/v1/namespaces/$namespace/leases/$lease" -f - >/dev/null <<< "$delete_options"; then
@@ -206,10 +218,25 @@ then
   acquired=1
 else
   # The server may have created the Lease before the client lost the response.
-  if get_lease | jq -e --arg holder "$holder_id" '.spec.holderIdentity == $holder' >/dev/null; then
-    acquired=1
-  fi
-  echo "handoff $operation: could not acquire Lease '$lease' in namespace '$namespace' (context '${target[1]}', holder '$holder_id')" >&2
+  for (( attempt=1; attempt<=reconcile_attempts; attempt++ )); do
+    if observed_lease=$(get_lease); then
+      if reconciled_delete_options=$(lease_delete_options <<< "$observed_lease"); then
+        acquired=1
+        echo "handoff $operation: Lease create failed for '$namespace/$lease' (holder '$holder_id'); releasing the confirmed Lease before retry" >&2
+        exit 1
+      fi
+      if jq -e --arg holder "$holder_id" '
+        .spec.holderIdentity | strings | select(length > 0 and . != $holder)
+      ' >/dev/null <<< "$observed_lease"; then
+        echo "handoff $operation: could not acquire Lease '$lease' in namespace '$namespace' (context '${target[1]}', holder '$holder_id'); another holder owns it" >&2
+        exit 1
+      fi
+    fi
+    if (( attempt < reconcile_attempts )); then
+      sleep "$reconcile_interval"
+    fi
+  done
+  echo "handoff $operation: could not confirm ownership of Lease '$namespace/$lease' after $reconcile_attempts attempts (context '${target[1]}', holder '$holder_id'). Inspect the Lease and remove it only after confirming its recorded holder has stopped." >&2
   exit 1
 fi
 trap 'exit 129' HUP
