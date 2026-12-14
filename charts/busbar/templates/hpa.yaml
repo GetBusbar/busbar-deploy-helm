@@ -1,4 +1,14 @@
 {{- if and .Values.autoscaling.enabled (not .Values.governance.enabled) (not .Values.governance.workloadPaused) -}}
+{{- $resources := .Values.resources | default dict -}}
+{{- $requests := (get $resources "requests") | default dict -}}
+{{- $limits := (get $resources "limits") | default dict -}}
+{{- $cpuVal := get $requests "cpu" -}}
+{{- if kindIs "invalid" $cpuVal -}}{{- $cpuVal = get $limits "cpu" -}}{{- end -}}
+{{- $cpu := "" -}}
+{{- if not (kindIs "invalid" $cpuVal) -}}{{- $cpu = trim (toString $cpuVal) -}}{{- end -}}
+{{- if or (eq $cpu "") (regexMatch "^0*(\\.0*)?([mnkMGTPE]i?)?$" $cpu) -}}
+{{- fail "autoscaling.enabled with CPU utilization requires a positive resources.requests.cpu (or resources.limits.cpu)" -}}
+{{- end -}}
 {{- $fullName := include "busbar.fullname" . -}}
 apiVersion: autoscaling/v2
 kind: HorizontalPodAutoscaler

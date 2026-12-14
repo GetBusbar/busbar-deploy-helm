@@ -189,3 +189,12 @@ tests:
       - equal:
           path: spec.template.spec.containers[0].image
           value: getbusbar/busbar:1.6.1-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+  - it: rejects CPU autoscaling when both CPU request and limit are removed
+    template: hpa.yaml
+    set:
+      autoscaling.enabled: true
+      resources.requests.cpu: null
+      resources.limits.cpu: null
+    asserts:
+      - failedTemplate:
+          errorPattern: requires a positive resources\.requests\.cpu
