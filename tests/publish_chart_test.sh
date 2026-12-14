@@ -409,7 +409,8 @@ verify_registry() {
   EXPECTED_PLATFORMS="$1" CURL="$registry" "$root/scripts/ci/verify-image.sh" getbusbar/busbar "$2" 1 0
 }
 t "image verifier accepts both expected platforms" verify_registry linux/amd64,linux/arm64 both
-REGISTRY_LAYERS=empty-blob t "image verifier accepts an empty layer with the correct digest" verify_registry linux/amd64,linux/arm64 both
+out=$(REGISTRY_LAYERS=empty-blob verify_registry linux/amd64,linux/arm64 both 2>&1); rc=$?
+t "image verifier accepts an empty layer with the correct digest" test "$rc" -eq 0
 blob_url=https://registry-1.docker.io/v2/getbusbar/busbar/blobs/$arm_layer
 t "corrupt layer fixture serves HEAD 200" test "$(CORRUPT_BLOB=$arm_layer "$registry" --disable --location --head -o /dev/null -w '%{http_code}' "$blob_url")" = 200
 t "corrupt layer fixture serves range GET 206" test "$(CORRUPT_BLOB=$arm_layer "$registry" --disable --location --range 0-0 -o /dev/null -w '%{http_code}' "$blob_url")" = 206
