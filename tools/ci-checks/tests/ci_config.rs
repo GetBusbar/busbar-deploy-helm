@@ -524,7 +524,10 @@ fn runner_tag_validation_requires_single_runner_for_full_tag_set() {
         validate_runner_tag_sets(ci, &[&["native"], &["linux"]]),
         Err("job: no runner serves tag set [\"native\", \"linux\"]".into())
     );
-    assert_eq!(validate_runner_tag_sets(ci, &[&["native", "linux"]]), Ok(()));
+    assert_eq!(
+        validate_runner_tag_sets(ci, &[&["native", "linux"]]),
+        Ok(())
+    );
 }
 
 #[test]
