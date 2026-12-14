@@ -25,6 +25,14 @@ tests:
           content:
             mountPath: /etc/busbar/providers.yaml
           any: true
+  - it: trims a trailing dot from a truncated fullname override
+    template: deployment.yaml
+    set:
+      fullnameOverride: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.b
+    asserts:
+      - equal:
+          path: metadata.name
+          value: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
   - it: reserves suffix space and hashes shortened Service names
     template: service-data.yaml
     set:

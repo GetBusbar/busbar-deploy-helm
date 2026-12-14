@@ -30,7 +30,7 @@ printf '%s\n' "$version" | grep -Eq '^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9]
 
 command -v ruby >/dev/null 2>&1 || fail "ruby is required to parse chart YAML"
 yaml_json() {
-  ruby -ryaml -rjson -e 'puts JSON.generate(YAML.safe_load(STDIN.read, aliases: true))'
+  ruby -rdate -rtime -ryaml -rjson -e 'puts JSON.generate(YAML.safe_load(STDIN.read, permitted_classes: [Date, Time], aliases: true))'
 }
 
 root=$(git rev-parse --show-toplevel)

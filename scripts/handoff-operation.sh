@@ -75,10 +75,10 @@ if "$kubectl_bin" "${kube_args[@]}" create -f - >/dev/null <<LEASE
 apiVersion: coordination.k8s.io/v1
 kind: Lease
 metadata:
-  name: $lease
-  namespace: $namespace
+  name: "$lease"
+  namespace: "$namespace"
   annotations:
-    busbar.dev/handoff-operation: $operation
+    busbar.dev/handoff-operation: "$operation"
 spec:
   holderIdentity: "$holder_id"
 LEASE
