@@ -2,7 +2,7 @@
 Expand the name of the chart.
 */}}
 {{- define "busbar.name" -}}
-{{- default .Chart.Name .Values.nameOverride | trunc 63 | trimSuffix "-" }}
+{{- regexReplaceAll "[-._]+$" (default .Chart.Name .Values.nameOverride | trunc 63) "" }}
 {{- end }}
 
 {{/*
@@ -23,7 +23,7 @@ Truncated at 63 chars because some Kubernetes name fields are limited.
 {{- end }}
 
 {{- define "busbar.fullname" -}}
-{{- regexReplaceAll "[-.]+$" (include "busbar.fullnameUntruncated" . | trunc 63) "" -}}
+{{- regexReplaceAll "[-._]+$" (include "busbar.fullnameUntruncated" . | trunc 63) "" -}}
 {{- end }}
 
 {{/*
