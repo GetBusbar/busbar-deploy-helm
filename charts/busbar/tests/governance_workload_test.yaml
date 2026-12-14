@@ -162,6 +162,11 @@ tests:
           namespaced: true
       objects:
         - apiVersion: apps/v1
+          kind: Deployment
+          metadata:
+            name: unrelated
+            namespace: other-namespace
+        - apiVersion: apps/v1
           kind: StatefulSet
           metadata:
             name: handoff-busbar
@@ -197,8 +202,6 @@ tests:
             labels:
               app.kubernetes.io/instance: handoff
               app.kubernetes.io/name: busbar
-          spec:
-            replicas: 0
     asserts:
       - failedTemplate:
           errorPattern: outgoing Deployment old-name
@@ -219,6 +222,16 @@ tests:
             labels:
               app.kubernetes.io/instance: other-release
               app.kubernetes.io/name: busbar
+        - apiVersion: apps/v1
+          kind: StatefulSet
+          metadata:
+            name: unrelated
+            namespace: other-namespace
+        - apiVersion: v1
+          kind: Pod
+          metadata:
+            name: unrelated
+            namespace: other-namespace
     asserts:
       - equal:
           path: metadata.name
@@ -256,6 +269,11 @@ tests:
       scheme: *handoff-scheme
       objects:
         - apiVersion: apps/v1
+          kind: Deployment
+          metadata:
+            name: unrelated
+            namespace: other-namespace
+        - apiVersion: apps/v1
           kind: StatefulSet
           metadata:
             name: handoff-busbar
@@ -283,6 +301,16 @@ tests:
     kubernetesProvider:
       scheme: *handoff-scheme
       objects:
+        - apiVersion: apps/v1
+          kind: Deployment
+          metadata:
+            name: unrelated
+            namespace: other-namespace
+        - apiVersion: apps/v1
+          kind: StatefulSet
+          metadata:
+            name: unrelated
+            namespace: other-namespace
         - apiVersion: v1
           kind: Pod
           metadata:
@@ -309,6 +337,16 @@ tests:
     kubernetesProvider:
       scheme: *handoff-scheme
       objects:
+        - apiVersion: apps/v1
+          kind: Deployment
+          metadata:
+            name: unrelated
+            namespace: other-namespace
+        - apiVersion: apps/v1
+          kind: StatefulSet
+          metadata:
+            name: unrelated
+            namespace: other-namespace
         - apiVersion: v1
           kind: Pod
           metadata:
