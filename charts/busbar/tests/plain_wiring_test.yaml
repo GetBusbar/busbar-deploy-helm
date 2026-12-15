@@ -4,14 +4,16 @@ values: [../ci/default-values.yaml]
 release:
   name: test-release
 tests:
-  - it: probes the plain data listener over HTTP, readiness on /readyz
+  - it: probes the plain data listener over HTTP, liveness on /livez and readiness on /readyz
     template: deployment.yaml
     asserts:
       - equal:
-          path: spec.template.spec.containers[0].livenessProbe.tcpSocket
-          value: {port: data}
-      - notExists:
           path: spec.template.spec.containers[0].livenessProbe.httpGet
+          value: {path: /livez, port: data}
+      - notExists:
+          path: spec.template.spec.containers[0].livenessProbe.tcpSocket
+      - notExists:
+          path: spec.template.spec.containers[0].livenessProbe.httpGet.scheme
       - notExists:
           path: spec.template.spec.containers[0].readinessProbe.httpGet.scheme
       - equal:

@@ -29,15 +29,15 @@ tests:
             periodSeconds: 10
             timeoutSeconds: 1
             failureThreshold: 95
-  - it: readiness probes /readyz and liveness stays a TCP check
+  - it: readiness probes /readyz and liveness probes /livez
     template: deployment.yaml
     asserts:
       - equal:
           path: spec.template.spec.containers[0].readinessProbe.httpGet
           value: {path: /readyz, port: data}
       - equal:
-          path: spec.template.spec.containers[0].livenessProbe.tcpSocket
-          value: {port: data}
+          path: spec.template.spec.containers[0].livenessProbe.httpGet
+          value: {path: /livez, port: data}
   - it: sizes the budget from the plane count (P=2 -> 410 s)
     template: deployment.yaml
     set:

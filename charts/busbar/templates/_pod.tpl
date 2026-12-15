@@ -9,6 +9,15 @@ when governance.enabled, so the Deployment never carries it.
 {{- $mountProviders := or .Values.providersCatalog (and .Values.existingConfigMap .Values.existingConfigMapHasProviders) -}}
 {{- $startupTiming := include "busbar.startupProbeTiming" . | fromYaml -}}
 {{- $startup := .Values.startupProbe | default dict -}}
+{{- $grace := 60 -}}
+{{- if not (kindIs "invalid" .Values.terminationGracePeriodSeconds) -}}
+{{- $grace = int .Values.terminationGracePeriodSeconds -}}
+{{- end -}}
+{{- $preStop := 5 -}}
+{{- if not (kindIs "invalid" .Values.preStopSleepSeconds) -}}
+{{- $preStop = int .Values.preStopSleepSeconds -}}
+{{- end -}}
+{{- $tmpVolume := .Values.tmpVolume | default dict -}}
 metadata:
   labels:
     {{- include "busbar.selectorLabels" . | nindent 4 }}
@@ -37,6 +46,7 @@ spec:
   {{- end }}
   serviceAccountName: {{ include "busbar.serviceAccountName" . | quote }}
   automountServiceAccountToken: false
+  terminationGracePeriodSeconds: {{ $grace }}
   securityContext:
     {{- toYaml .Values.podSecurityContext | nindent 4 }}
   containers:
@@ -75,10 +85,15 @@ spec:
         periodSeconds: {{ $startupTiming.periodSeconds }}
         timeoutSeconds: {{ int (default 1 $startup.timeoutSeconds) }}
         failureThreshold: {{ $startupTiming.failureThreshold }}
-      # Upstream availability is readiness, never a reason to restart the gateway.
+      # Upstream availability is readiness, never a reason to restart the gateway;
+      # /livez verifies the HTTP event loop answers without checking upstreams.
       livenessProbe:
-        tcpSocket:
+        httpGet:
+          path: /livez
           port: data
+          {{- if .Values.dataTLS.enabled }}
+          scheme: HTTPS
+          {{- end }}
         initialDelaySeconds: 5
         periodSeconds: 10
       readinessProbe:
@@ -90,6 +105,12 @@ spec:
           {{- end }}
         initialDelaySeconds: 3
         periodSeconds: 10
+      {{- if gt $preStop 0 }}
+      lifecycle:
+        preStop:
+          sleep:
+            seconds: {{ $preStop }}
+      {{- end }}
       securityContext:
         {{- toYaml .Values.securityContext | nindent 8 }}
       resources:
@@ -137,10 +158,12 @@ spec:
       configMap:
         name: {{ .Values.existingConfigMap | default $fullName | quote }}
     - name: tmp
-      emptyDir: {}
+      emptyDir:
+        sizeLimit: {{ $tmpVolume.sizeLimit | default "256Mi" }}
     {{- if .Values.adminTLS.enabled }}
     - name: admin-tls
       secret:
+        defaultMode: 256 # 0400
         {{- if .Values.adminTLS.certManager.enabled }}
         secretName: {{ include "busbar.adminCertificateSecretName" . | quote }}
         {{- else }}
@@ -149,6 +172,7 @@ spec:
     {{- if .Values.adminTLS.clientCASecret }}
     - name: admin-ca
       secret:
+        defaultMode: 256 # 0400
         secretName: {{ .Values.adminTLS.clientCASecret | quote }}
         items:
           - key: ca.crt
@@ -158,6 +182,7 @@ spec:
     {{- if .Values.dataTLS.enabled }}
     - name: data-tls
       secret:
+        defaultMode: 256 # 0400
         secretName: {{ .Values.dataTLS.existingSecret | quote }}
     {{- end }}
     {{- with .Values.extraVolumes }}

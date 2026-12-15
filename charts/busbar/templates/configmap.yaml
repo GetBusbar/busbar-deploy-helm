@@ -74,7 +74,7 @@ data:
     config_version: 1
     {{- /* Chart-managed listeners: never taken from .Values.config */}}
     listen: "0.0.0.0:8080"
-    {{- /* 1.6 refuses a non-loopback listener without TLS (BUSBAR-3172) unless the OPERATOR accepts the plaintext
+    {{- /* 1.6 refuses a non-loopback listener without TLS unless the OPERATOR accepts the plaintext
            in writing. The chart writes that acceptance only on dataTLS.acceptPlaintext=true; a user-set
            config.listen_insecure_transport wins; with neither and no dataTLS the render fails (validateConfig). */}}
     {{- if and .Values.dataTLS.acceptPlaintext (not .Values.dataTLS.enabled) (not (hasKey $cfg "listen_insecure_transport")) }}

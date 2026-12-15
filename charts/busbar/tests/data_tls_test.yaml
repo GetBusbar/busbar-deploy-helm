@@ -11,10 +11,10 @@ tests:
     template: deployment.yaml
     asserts:
       - equal:
-          path: spec.template.spec.containers[0].livenessProbe.tcpSocket
-          value: {port: data}
-      - notExists:
           path: spec.template.spec.containers[0].livenessProbe.httpGet
+          value: {path: /livez, port: data, scheme: HTTPS}
+      - notExists:
+          path: spec.template.spec.containers[0].livenessProbe.tcpSocket
       - equal:
           path: spec.template.spec.containers[0].readinessProbe.httpGet.scheme
           value: HTTPS
@@ -23,6 +23,7 @@ tests:
           content:
             name: data-tls
             secret:
+              defaultMode: 256
               secretName: data-cert
       - contains:
           path: spec.template.spec.containers[0].volumeMounts

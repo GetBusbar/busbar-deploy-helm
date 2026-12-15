@@ -68,11 +68,20 @@ Create the name of the service account to use.
 {{- end }}
 
 {{/*
-The image reference, with tag falling back to appVersion.
+The image reference, with optional digest pinning and tag falling back to appVersion.
 */}}
 {{- define "busbar.image" -}}
+{{- $digest := trimPrefix "@" (.Values.image.digest | default "") -}}
+{{- if $digest -}}
+{{- if .Values.image.tag -}}
+{{- printf "%s:%s@%s" .Values.image.repository .Values.image.tag $digest -}}
+{{- else -}}
+{{- printf "%s@%s" .Values.image.repository $digest -}}
+{{- end -}}
+{{- else -}}
 {{- $tag := default .Chart.AppVersion .Values.image.tag -}}
 {{- printf "%s:%s" .Values.image.repository $tag -}}
+{{- end -}}
 {{- end }}
 
 {{/*
@@ -200,9 +209,9 @@ config the user actually needs instead of shipping a CrashLoopBackOff.
 {{- /* `tls` is always chart-managed: the probes and the helm test pick HTTP or HTTPS
        from dataTLS.enabled, so a data-listener TLS block set only in config would
        leave them speaking HTTP to an HTTPS listener and crash-loop the pod. */ -}}
-{{- /* BUSBAR-3172: the plaintext acceptance is the operator's statement, never a chart default. */ -}}
+{{- /* Plaintext acceptance is the operator's statement, never a chart default. */ -}}
 {{- if and (not .Values.dataTLS.enabled) (not .Values.dataTLS.acceptPlaintext) (not (hasKey $userCfg "listen_insecure_transport")) -}}
-{{- fail "\n\nThe data listener binds 0.0.0.0 and busbar 1.6 refuses a non-loopback listener without TLS unless you accept the plaintext in writing (BUSBAR-3172). The chart does not accept it for you.\n\nFix one of:\n  --set dataTLS.enabled=true,dataTLS.existingSecret=<secret>   (serve TLS from busbar)\n  --set dataTLS.acceptPlaintext=true   (accept plaintext on the pod listener)\n" -}}
+{{- fail "\n\nThe data listener binds 0.0.0.0 and busbar 1.6 refuses a non-loopback listener without TLS unless you accept the plaintext in writing. The chart does not accept it for you.\n\nFix one of:\n  --set dataTLS.enabled=true,dataTLS.existingSecret=<secret>   (serve TLS from busbar)\n  --set dataTLS.acceptPlaintext=true   (accept plaintext on the pod listener)\n" -}}
 {{- end -}}
 {{- with .Values.providersCatalog -}}
 {{- range $name, $entry := . -}}
