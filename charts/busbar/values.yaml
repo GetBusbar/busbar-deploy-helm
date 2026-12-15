@@ -15,8 +15,12 @@
 image:
   # -- Image repository (Docker Hub).
   repository: getbusbar/busbar
-  # -- Image tag. When empty, defaults to the chart's appVersion (see Chart.yaml).
+  # -- Image tag. When empty (and digest is empty), defaults to the chart's appVersion (see Chart.yaml).
   tag: ""
+  # -- Optional image digest for immutable pinning (e.g. "sha256:<64-hex>").
+  # When set without image.tag, renders repository@digest; when set with image.tag,
+  # renders repository:tag@digest.
+  digest: ""
   # -- Image pull policy.
   pullPolicy: IfNotPresent
 
@@ -74,6 +78,20 @@ resources:
   limits:
     cpu: "1"
     memory: 1Gi
+
+# -- Graceful termination period in seconds for draining in-flight LLM/SSE streams.
+terminationGracePeriodSeconds: 60
+
+# -- PreStop native sleep duration in seconds (Kubernetes PodLifecycleSleepAction,
+# works with distroless images without a shell) so kube-proxy/EndpointSlice updates
+# propagate before the process receives SIGTERM. Set to 0 to omit the preStop hook
+# on Kubernetes clusters older than 1.29.
+preStopSleepSeconds: 5
+
+# -- Ephemeral /tmp volume settings (mounted writable when readOnlyRootFilesystem is true).
+tmpVolume:
+  # -- Upper bound on /tmp emptyDir usage so temporary files cannot exhaust node disk.
+  sizeLimit: 256Mi
 
 # -- Node selector for pod scheduling.
 nodeSelector: {}
@@ -309,7 +327,7 @@ dataTLS:
   # /etc/busbar/tls/data.
   existingSecret: ""
   # -- Accept, in writing, that the data listener serves plaintext (renders listen_insecure_transport).
-  # busbar 1.6 refuses a non-loopback listener without TLS (BUSBAR-3172) unless the operator says so;
+  # busbar 1.6 refuses a non-loopback listener without TLS unless the operator says so;
   # the chart never says it for you. With neither this nor dataTLS.enabled (nor your own
   # config.listen_insecure_transport) the render fails. Use an external TLS terminator for encrypted client traffic.
   acceptPlaintext: false

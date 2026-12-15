@@ -53,6 +53,7 @@ tests:
           content:
             name: admin-tls
             secret:
+              defaultMode: 256
               secretName: "on-tls"
         template: deployment.yaml
       - contains:
@@ -60,6 +61,7 @@ tests:
           content:
             name: admin-ca
             secret:
+              defaultMode: 256
               secretName: "yes"
               items:
                 - key: ca.crt
@@ -138,6 +140,7 @@ tests:
           content:
             name: admin-tls
             secret:
+              defaultMode: 256
               secretName: rel-busbar-admin-tls
   - it: cert-manager Certificate writes the Secret the pod mounts
     template: certificate.yaml
@@ -185,12 +188,14 @@ tests:
           content:
             name: admin-tls
             secret:
+              defaultMode: 256
               secretName: my-admin-cert
       - contains:
           path: spec.template.spec.volumes
           content:
             name: admin-ca
             secret:
+              defaultMode: 256
               secretName: my-admin-ca
               items:
                 - key: ca.crt
