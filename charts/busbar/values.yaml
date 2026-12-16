@@ -38,6 +38,16 @@ fullnameOverride: ""
 # replicas=1 because busbar owns single-writer store state).
 replicaCount: 1
 
+# -- Deployment update strategy (stateless / no-governance mode only; the
+# governance StatefulSet always replaces its single pod). The default `Recreate`
+# stops every old pod before any new one starts, so two busbar versions never
+# run against the same store during an upgrade (e.g. 1.5.5 -> 1.6.0, where the
+# new version migrates the store on first boot). Set `type: RollingUpdate`
+# (optionally with a `rollingUpdate` block) only when the old and new versions
+# may share the store concurrently. An empty or null value renders `Recreate`.
+strategy:
+  type: Recreate
+
 serviceAccount:
   # -- Create a ServiceAccount.
   create: true

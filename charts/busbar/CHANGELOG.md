@@ -2,6 +2,8 @@
 
 ## 0.4.0
 
+- **Deployment upgrades stop the old pods first.** The Deployment now renders `strategy.type: Recreate` by default (new `strategy` value). With no strategy Kubernetes used `RollingUpdate`, which ran the old and new busbar versions (e.g. 1.5.5 and 1.6.0) against the same store during `helm upgrade`. Upgrades now have a short outage while the old pods stop; set `strategy.type: RollingUpdate` to opt back in when both versions may share the store.
+
 - **Store-plugin boot guard covers every mode.** A non-memory `config.store.module` without `config.plugins.enabled: true` now fails the render in Deployment mode too (and in governance mode when `config.store` is set), instead of rendering a config busbar 1.6.0 exits 1 on. Previously only `governance.store.module` was checked.
 
 - **preStop sleep only on Kubernetes 1.30+.** `lifecycle.preStop.sleep` (PodLifecycleSleepAction) is on by default only from 1.30, and older API servers reject the resulting handler-less preStop. The chart now renders the hook only when the cluster reports 1.30 or later.
