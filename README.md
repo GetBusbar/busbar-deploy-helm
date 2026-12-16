@@ -49,7 +49,7 @@ The [chart README](charts/busbar/README.md) has the full values reference and ex
 - **Container `securityContext`:** `runAsNonRoot: true`, `runAsUser: 65532`, `readOnlyRootFilesystem: true`, `allowPrivilegeEscalation: false`, `capabilities.drop: [ALL]`, `seccompProfile: RuntimeDefault`.
 - A writable `/tmp` `emptyDir` capped by `tmpVolume.sizeLimit` (`256Mi`), so temporary files cannot fill the node disk.
 - Resources: requests `cpu: 100m` / `memory: 64Mi`, limits `cpu: "1"` / `memory: 1Gi`.
-- `preStopSleepSeconds` uses the Kubernetes `PodLifecycleSleepAction`, which works with distroless images that have no shell. On clusters older than 1.29, set it to `0` to omit the hook.
+- `preStopSleepSeconds` uses the Kubernetes `PodLifecycleSleepAction`, which works with distroless images that have no shell. The chart renders the hook only on Kubernetes 1.30 or later, where that action is on by default; set it to `0` to omit the hook everywhere.
 
 ## The two-listener model
 

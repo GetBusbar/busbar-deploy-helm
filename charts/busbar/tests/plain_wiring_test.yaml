@@ -102,6 +102,7 @@ tests:
     template: deployment.yaml
     set:
       autoscaling.enabled: true
+      config.plugins.enabled: true
       config.store.module: postgres
     asserts:
       - notExists:
@@ -110,6 +111,7 @@ tests:
     template: deployment.yaml
     set:
       replicaCount: 3
+      config.plugins.enabled: true
       config.store.module: postgres
     asserts:
       - equal:

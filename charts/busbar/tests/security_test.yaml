@@ -57,6 +57,9 @@ tests:
           errorPattern: busbar 1.6.0 has no insecure waiver
   - it: configures graceful termination and preStop drain sleep by default
     template: deployment.yaml
+    capabilities:
+      majorVersion: "1"
+      minorVersion: "30"
     asserts:
       - equal:
           path: spec.template.spec.terminationGracePeriodSeconds
@@ -64,6 +67,17 @@ tests:
       - equal:
           path: spec.template.spec.containers[0].lifecycle.preStop.sleep.seconds
           value: 5
+  - it: omits the preStop sleep before Kubernetes 1.30 (PodLifecycleSleepAction is off by default)
+    template: deployment.yaml
+    capabilities:
+      majorVersion: "1"
+      minorVersion: "29"
+    asserts:
+      - equal:
+          path: spec.template.spec.terminationGracePeriodSeconds
+          value: 60
+      - notExists:
+          path: spec.template.spec.containers[0].lifecycle
   - it: allows customizing terminationGracePeriodSeconds and disabling preStop sleep
     template: deployment.yaml
     set:

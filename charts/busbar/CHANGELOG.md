@@ -2,6 +2,12 @@
 
 ## 0.4.0
 
+- **Store-plugin boot guard covers every mode.** A non-memory `config.store.module` without `config.plugins.enabled: true` now fails the render in Deployment mode too (and in governance mode when `config.store` is set), instead of rendering a config busbar 1.6.0 exits 1 on. Previously only `governance.store.module` was checked.
+
+- **preStop sleep only on Kubernetes 1.30+.** `lifecycle.preStop.sleep` (PodLifecycleSleepAction) is on by default only from 1.30, and older API servers reject the resulting handler-less preStop. The chart now renders the hook only when the cluster reports 1.30 or later.
+
+- **Handoff checks match this chart's workloads only.** The live-render handoff guard and `scripts/handoff-preflight.sh` now require `app.kubernetes.io/name` to equal the chart name, so a sibling subchart in the same umbrella release no longer blocks upgrades. `handoff-preflight.sh` takes `--name <nameOverride>` for renamed charts.
+
 - **The packaged chart carries its LICENSE.** `helm package` includes `charts/busbar/LICENSE` (Apache-2.0), so the .tgz a user downloads states the terms the chart is distributed under. The chart holds no third-party code; the image it deploys carries the engine's NOTICE and THIRD-PARTY-LICENSES under /licenses.
 
 - **Config shapes 1.6 accepts.** 1.6 refuses a non-loopback data listener without TLS unless the operator accepts the plaintext in writing (BUSBAR-3172), and the chart does not write that acceptance by default. **BREAKING:** an install now needs one of `dataTLS.enabled=true` with `dataTLS.existingSecret`, or `dataTLS.acceptPlaintext=true` (renders `listen_insecure_transport`, reason in `dataTLS.plaintextReason`), or your own `config.listen_insecure_transport`; with none the render fails naming both values. README, values comments, help text and CI fixtures put `models` under `pools:` (a root `models:` is refused in 1.6).

@@ -131,7 +131,9 @@ returning to an older chart. The handoff requires downtime.
 2. Wait for the outgoing controller and all of its pods, including terminating pods,
    to disappear. From this repository, run
    `scripts/handoff-preflight.sh --kube-context <context> <namespace> <release-name>`
-   and proceed only when it succeeds. The script requires `kubectl`, `jq`, and
+   and proceed only when it succeeds. It checks only resources whose
+   `app.kubernetes.io/name` is `busbar`; if you set `nameOverride`, add
+   `--name <nameOverride>` after the kubeconfig options. The script requires `kubectl`, `jq`, and
    permission to list Deployments,
    StatefulSets, and Pods in the release namespace.
 3. For a staged upgrade, run

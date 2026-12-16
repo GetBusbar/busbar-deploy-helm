@@ -4,7 +4,7 @@ set -euo pipefail
 export LC_ALL=C
 KUBECTL="${KUBECTL:-kubectl}"
 usage() {
-  echo "Usage: $0 --kube-context <context> [--kubeconfig <path>] <namespace> <release-name>" >&2
+  echo "Usage: $0 --kube-context <context> [--kubeconfig <path>] [--name <chart-name>] <namespace> <release-name>" >&2
   exit 2
 }
 [[ ${1:-} == --kube-context && -n ${2:-} && $2 != --* ]] || usage
@@ -17,8 +17,20 @@ if [[ ${1:-} == --kubeconfig ]]; then
   kube_args+=(--kubeconfig "$kubeconfig")
   shift 2
 fi
+# The chart's app.kubernetes.io/name (busbar.name: nameOverride or the chart name), so
+# a sibling subchart in the same release is not mistaken for an outgoing busbar workload.
+app_name=busbar
+if [[ ${1:-} == --name ]]; then
+  [[ -n ${2:-} ]] || usage
+  app_name=$2
+  shift 2
+fi
 [[ $# -eq 2 ]] || usage
 namespace=$1 release=$2
+if ! [[ ${#app_name} -le 63 && $app_name =~ ^[A-Za-z0-9]([-A-Za-z0-9_.]*[A-Za-z0-9])?$ ]]; then
+  echo "handoff preflight: invalid chart name '$app_name' in context '$kube_context'" >&2
+  exit 2
+fi
 label='[a-z0-9]([a-z0-9-]*[a-z0-9])?'
 if ! [[ ${#namespace} -le 63 && $namespace =~ ^$label$ ]]; then
   echo "handoff preflight: invalid Kubernetes namespace '$namespace' in context '$kube_context'" >&2
@@ -38,18 +50,18 @@ for tool in jq "$KUBECTL"; do
   fi
 done
 if ! resources=$("$KUBECTL" "${kube_args[@]}" --namespace "$namespace" "--request-timeout=$request_timeout" get deployments,statefulsets,pods \
-  --selector "app.kubernetes.io/instance=$release" --output json); then
+  --selector "app.kubernetes.io/instance=$release,app.kubernetes.io/name=$app_name" --output json); then
   echo "handoff preflight: kubectl could not verify '$release' in namespace '$namespace' in context '$kube_context'" >&2
   exit 1
 fi
-if ! live=$(jq -er '
+if ! live=$(jq -er --arg name "$app_name" '
   .items
   | if type != "array" then error("expected a resource list") else . end
   | map(
       if (.metadata.name | type) != "string" then error("expected a resource name")
       elif .kind == "Deployment" or .kind == "StatefulSet" then "\(.kind)/\(.metadata.name)"
       elif .kind == "Pod" then
-        select((.metadata.labels // {}) | has("app.kubernetes.io/name"))
+        select((.metadata.labels // {})["app.kubernetes.io/name"] == $name)
         | "Pod/\(.metadata.name)"
       else error("unexpected resource kind") end
     )

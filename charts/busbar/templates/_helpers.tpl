@@ -124,9 +124,8 @@ token SHA-256 (settings.sha256) from ${<adminTokenEnv>}. That env var must there
 chart renders the Secret (secrets.create) we can check it here and fail fast;
 with an existingSecret we can't introspect, so we trust the operator.
 
-Also guards the 1.6.0 store split: only `memory` is compiled in and every durable
-store is a signed store plugin you supply, so naming a non-memory store module without
-wiring plugins yourself is an exit-1 config.
+Also keeps a known store database inside the governance PVC mount. The store-plugin
+boot-guard lives in busbar.validateStorePlugins so it covers every workload mode.
 */}}
 {{- define "busbar.validateGovernance" -}}
 {{- if .Values.governance.enabled -}}
@@ -166,11 +165,31 @@ wiring plugins yourself is an exit-1 config.
 {{- fail (printf "store.settings.db_path %q must be inside governance.persistence.mountPath %q" $dbPath $mount) -}}
 {{- end -}}
 {{- end -}}
-{{- if and (not .Values.existingConfigMap) (not (hasKey $cfg "store")) (ne $storeModule "memory") -}}
-{{- $plugins := $cfg.plugins | default dict -}}
-{{- if not $plugins.enabled -}}
-{{ fail (printf "\n\ngovernance.store.module=%q is a store PLUGIN, but config.plugins.enabled is not true, so busbar would exit 1 at boot:\n  [error] store.module: %q requires the plugin subsystem, but plugins.enabled is false (the default).\n\nOnly the memory store is compiled into busbar 1.6.0; every durable store is a signed store plugin built against the 1.6.0 SDK, so the chart cannot supply one for you.\n\nFix one of:\n  --set governance.store.module=memory   (ephemeral: keys, group usage and ledgers reset on restart)\n  mount the signed %q store plugin into the pod via extraVolumes/extraVolumeMounts and set config.plugins.enabled=true plus config.plugins.dir to that path\n" $storeModule $storeModule $storeModule) }}
 {{- end -}}
+{{- end }}
+
+{{/*
+Store-plugin boot-guard, independent of the workload mode: only `memory` is compiled
+into busbar 1.6.0, so any other effective store module (config.store.module, or
+governance.store.module when the chart renders the governance store) needs
+config.plugins.enabled=true or busbar exits 1 at boot.
+*/}}
+{{- define "busbar.validateStorePlugins" -}}
+{{- if not .Values.existingConfigMap -}}
+{{- $cfg := .Values.config | default dict -}}
+{{- $storeModule := "memory" -}}
+{{- $source := "config.store.module" -}}
+{{- if hasKey $cfg "store" -}}
+{{- if kindIs "map" $cfg.store -}}
+{{- $storeModule = toString ($cfg.store.module | default "memory") -}}
+{{- end -}}
+{{- else if .Values.governance.enabled -}}
+{{- $storeModule = toString (.Values.governance.store.module | default "memory") -}}
+{{- $source = "governance.store.module" -}}
+{{- end -}}
+{{- $plugins := $cfg.plugins | default dict -}}
+{{- if and (ne $storeModule "memory") (not (and (kindIs "map" $plugins) (get $plugins "enabled"))) -}}
+{{ fail (printf "\n\n%s=%q is a store PLUGIN, but config.plugins.enabled is not true, so busbar would exit 1 at boot:\n  [error] store.module: %q requires the plugin subsystem, but plugins.enabled is false (the default).\n\nOnly the memory store is compiled into busbar 1.6.0; every durable store is a signed store plugin built against the 1.6.0 SDK, so the chart cannot supply one for you.\n\nFix one of:\n  --set %s=memory   (ephemeral: keys, group usage and ledgers reset on restart)\n  mount the signed %q store plugin into the pod via extraVolumes/extraVolumeMounts and set config.plugins.enabled=true plus config.plugins.dir to that path\n" $source $storeModule $storeModule $source $storeModule) }}
 {{- end -}}
 {{- end -}}
 {{- end }}
@@ -221,6 +240,7 @@ config the user actually needs instead of shipping a CrashLoopBackOff.
 {{- end -}}
 {{- end -}}
 {{- end -}}
+{{- include "busbar.validateStorePlugins" . -}}
 {{- include "busbar.validateStoreScale" . -}}
 {{- end }}
 
@@ -339,6 +359,7 @@ failureThreshold: {{ add 1 (div (add $budget (sub $period 1)) $period) }}
 {{- end -}}
 {{- end -}}
 {{- if not .Values.governance.workloadPaused -}}
+{{- $appName := include "busbar.name" . -}}
 {{- $deployment := include "busbar.fullname" . -}}
 {{- $statefulSet := include "busbar.statefulSetName" . -}}
 {{- $governance := .Values.governance.enabled -}}
@@ -347,7 +368,7 @@ failureThreshold: {{ add 1 (div (add $budget (sub $period 1)) $period) }}
 {{- range $kind := list "Deployment" "StatefulSet" -}}
 {{- range (lookup "apps/v1" $kind $.Release.Namespace "").items -}}
 {{- $labels := .metadata.labels | default dict -}}
-{{- if and (eq (get $labels "app.kubernetes.io/instance") $.Release.Name) (hasKey $labels "app.kubernetes.io/name") (or (ne $kind $targetKind) (ne .metadata.name $targetName)) -}}
+{{- if and (eq (get $labels "app.kubernetes.io/instance") $.Release.Name) (eq (get $labels "app.kubernetes.io/name") $appName) (or (ne $kind $targetKind) (ne .metadata.name $targetName)) -}}
 {{- $reason := ternary "governance mode switch" "workload rename" (ne $kind $targetKind) -}}
 {{- fail (printf "%s requires governance.workloadPaused=true in the outgoing mode and deletion of the outgoing %s %s and its pods before continuing" $reason $kind .metadata.name) -}}
 {{- end -}}
@@ -356,18 +377,18 @@ failureThreshold: {{ add 1 (div (add $budget (sub $period 1)) $period) }}
 {{- $target := lookup "apps/v1" $targetKind .Release.Namespace $targetName -}}
 {{- $targetMetadata := get $target "metadata" | default dict -}}
 {{- $targetLabels := get $targetMetadata "labels" | default dict -}}
-{{- if not (and .Release.IsUpgrade (eq (get $targetLabels "app.kubernetes.io/instance") .Release.Name) (hasKey $targetLabels "app.kubernetes.io/name") (not (get $targetMetadata "deletionTimestamp"))) -}}
+{{- if not (and .Release.IsUpgrade (eq (get $targetLabels "app.kubernetes.io/instance") .Release.Name) (eq (get $targetLabels "app.kubernetes.io/name") $appName) (not (get $targetMetadata "deletionTimestamp"))) -}}
 {{- range (lookup "v1" "Pod" .Release.Namespace "").items -}}
 {{- $labels := .metadata.labels | default dict -}}
-{{- /* Existing workload pods carry both selector labels. The Helm test pod carries only the instance label. */ -}}
-{{- if and (eq (get $labels "app.kubernetes.io/instance") $.Release.Name) (hasKey $labels "app.kubernetes.io/name") -}}
+{{- /* Existing workload pods carry both selector labels. The Helm test pod carries only the instance label, and a sibling subchart in the same release carries a different name. */ -}}
+{{- if and (eq (get $labels "app.kubernetes.io/instance") $.Release.Name) (eq (get $labels "app.kubernetes.io/name") $appName) -}}
 {{- fail (printf "workload handoff requires deletion of outgoing pod %s before continuing" .metadata.name) -}}
 {{- end -}}
 {{- end -}}
 {{- end -}}
 {{- if $target -}}
 {{- $selector := dig "spec" "selector" "matchLabels" (dict) $target | default dict -}}
-{{- if or (ne (get $selector "app.kubernetes.io/name") (include "busbar.name" .)) (ne (get $selector "app.kubernetes.io/instance") .Release.Name) -}}
+{{- if or (ne (get $selector "app.kubernetes.io/name") $appName) (ne (get $selector "app.kubernetes.io/instance") .Release.Name) -}}
 {{- fail (printf "existing %s %s has different selector labels; use the staged handoff (scripts/handoff-operation.sh) or restore the original selector labels" $targetKind $targetName) -}}
 {{- end -}}
 {{- end -}}
