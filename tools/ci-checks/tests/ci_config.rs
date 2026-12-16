@@ -11,16 +11,8 @@
 use std::fs;
 use std::path::PathBuf;
 
-const ON_PREM_TAGS: [&str; 7] = [
-    "native",
-    "linux",
-    "x86",
-    "native-protected",
-    "linux-protected",
-    "x86-protected",
-    "macos-protected",
-];
-const LIVE_TAGS: [&str; 4] = ["native", "linux", "native-protected", "linux-protected"];
+const ON_PREM_TAGS: [&str; 3] = ["native", "linux", "x86"];
+const LIVE_TAGS: [&str; 2] = ["native", "linux"];
 const CARRIED: [&str; 1] = ["chart-install"];
 
 fn repo_file(rel: &str) -> String {
@@ -168,31 +160,17 @@ fn validate_runner_tag_sets(text: &str, runners: &[&[&str]]) -> Result<(), Strin
         {
             continue;
         }
-        let templates = tags_of(&body).map_err(|error| format!("{name}: {error}"))?;
-        let suffixes: &[&str] = if templates
+        let tags = tags_of(&body).map_err(|error| format!("{name}: {error}"))?;
+        for tag in &tags {
+            if !runners.iter().any(|runner| runner.contains(&tag.as_str())) {
+                return Err(format!("{name}: unknown runner tag {tag:?}"));
+            }
+        }
+        if !runners
             .iter()
-            .any(|tag| tag.contains("${BUSBAR_POOL_SUFFIX}"))
+            .any(|runner| tags.iter().all(|tag| runner.contains(&tag.as_str())))
         {
-            &["", "-protected"]
-        } else {
-            &[""]
-        };
-        for suffix in suffixes {
-            let resolved: Vec<String> = templates
-                .iter()
-                .map(|tag| tag.replace("${BUSBAR_POOL_SUFFIX}", suffix))
-                .collect();
-            for tag in &resolved {
-                if !runners.iter().any(|runner| runner.contains(&tag.as_str())) {
-                    return Err(format!("{name}: unknown runner tag {tag:?}"));
-                }
-            }
-            if !runners
-                .iter()
-                .any(|runner| resolved.iter().all(|tag| runner.contains(&tag.as_str())))
-            {
-                return Err(format!("{name}: no runner serves tag set {resolved:?}"));
-            }
+            return Err(format!("{name}: no runner serves tag set {tags:?}"));
         }
     }
     Ok(())
@@ -455,14 +433,11 @@ fn every_job_tag_is_served_by_a_live_runner() {
 
 #[test]
 fn runner_tag_validation_checks_block_lists() {
-    let ci = "chart-publish:\n  tags:\n    - native-protected\n  script: [publish]\n";
+    let ci = "chart-publish:\n  tags:\n    - native\n  script: [publish]\n";
     assert_eq!(validate_runner_tags(ci, &LIVE_TAGS), Ok(()));
     assert_eq!(
-        validate_runner_tags(
-            &ci.replace("native-protected", "native-protcted"),
-            &LIVE_TAGS
-        ),
-        Err("chart-publish: unknown runner tag \"native-protcted\"".into())
+        validate_runner_tags(&ci.replace("native", "native-protected"), &LIVE_TAGS),
+        Err("chart-publish: unknown runner tag \"native-protected\"".into())
     );
 }
 
@@ -507,14 +482,18 @@ fn runner_tag_validation_requires_tags_for_every_job() {
 }
 
 #[test]
-fn runner_tag_validation_checks_protected_pool_suffix() {
-    let ci = "chart-install:\n  tags: [\"linux${BUSBAR_POOL_SUFFIX}\"]\n  script: [test]\n";
-    let without_protected_linux = ["native", "linux", "native-protected"];
-    assert_eq!(
-        validate_runner_tags(ci, &without_protected_linux),
-        Err("chart-install: unknown runner tag \"linux-protected\"".into())
-    );
-    assert_eq!(validate_runner_tags(ci, &LIVE_TAGS), Ok(()));
+fn runner_tag_validation_rejects_retired_protected_tags() {
+    for tag in [
+        "native-protected",
+        "linux-protected",
+        "linux${BUSBAR_POOL_SUFFIX}",
+    ] {
+        let ci = format!("chart-install:\n  tags: [\"{tag}\"]\n  script: [test]\n");
+        assert_eq!(
+            validate_runner_tags(&ci, &LIVE_TAGS),
+            Err(format!("chart-install: unknown runner tag {tag:?}"))
+        );
+    }
 }
 
 #[test]

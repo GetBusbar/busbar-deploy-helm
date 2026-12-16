@@ -33,7 +33,7 @@ t "chart-publish exists"         test -n "$(job chart-publish)"
 t "publish: protected only"      job_has chart-publish '$CI_COMMIT_REF_PROTECTED == "true"'
 t "publish: chart-v tag only"    job_has chart-publish '$CI_COMMIT_TAG =~ /^chart-v'
 t "publish: else never"          job_has chart-publish "- when: never"
-t "publish: protected runner"    job_has chart-publish "tags: [native-protected]"
+t "publish: native runner"       job_has chart-publish "tags: [native]"
 t "publish: runs the script"     job_has chart-publish "scripts/ci/publish_chart.sh"
 t "publish: id_token for the downloads host" job_has chart-publish "BUSBAR_DL_TOKEN: {aud: https://getbusbar.com/download}"
 t "publish: environment prod"   job_has chart-publish "environment: {name: prod"
