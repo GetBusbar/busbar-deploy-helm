@@ -25,7 +25,8 @@ fi
 shift 3
 [[ $# -eq 6 && $1 == get &&
    $2 == deployments,statefulsets,pods && $3 == --selector &&
-   $4 == app.kubernetes.io/instance=team.prod && $5 == --output && $6 == json ]] || exit 2
+   $4 == "app.kubernetes.io/instance=team.prod,app.kubernetes.io/name=${EXPECTED_NAME:-busbar}" &&
+   $5 == --output && $6 == json ]] || exit 2
 if [[ ${KUBECTL_ERROR:-0} == 1 ]]; then
   echo 'forbidden' >&2
   exit 1
@@ -75,6 +76,15 @@ printf '{"items":[%s,%s,%s]}\n' "$deployment" "$statefulset" "$running" > "$FIXT
 expect_blocked Deployment/old-deployment StatefulSet/old-statefulset Pod/running
 printf '%s\n' '{"items":[{"kind":"Pod","metadata":{"name":"helm-test","labels":{"app.kubernetes.io/instance":"team.prod"}}}]}' > "$FIXTURE"
 "$preflight" "${target[@]}" handoff-test team.prod
+# A sibling subchart's pod in the same release is not an outgoing busbar pod.
+printf '%s\n' '{"items":[{"kind":"Pod","metadata":{"name":"team.prod-redis-0","labels":{"app.kubernetes.io/instance":"team.prod","app.kubernetes.io/name":"redis"}}}]}' > "$FIXTURE"
+"$preflight" "${target[@]}" handoff-test team.prod
+# --name selects a nameOverride'd chart, and its pods still block.
+printf '{"items":[%s]}\n' "$(workload_pod renamed '' Running | sed 's/"busbar"/"custom"/')" > "$FIXTURE"
+"$preflight" "${target[@]}" handoff-test team.prod
+preflight_args+=(--name custom)
+EXPECTED_NAME=custom expect_blocked Pod/renamed
+preflight_args=("${target[@]}")
 printf '%s\n' '{"items":[]}' > "$FIXTURE"
 "$preflight" "${target[@]}" handoff-test team.prod
 KUBECTL_REQUEST_TIMEOUT=2m EXPECTED_REQUEST_TIMEOUT=2m "$preflight" "${target[@]}" handoff-test team.prod
@@ -98,5 +108,8 @@ expect_invalid "${target[@]}" handoff-test ''
 expect_invalid "${target[@]}" invalid.namespace team.prod
 expect_invalid "${target[@]}" handoff-test team..prod
 expect_invalid "${target[@]}" handoff-test 'bad,selector=x'
+expect_invalid "${target[@]}" --name '' handoff-test team.prod
+expect_invalid "${target[@]}" --name 'bad,selector=x' handoff-test team.prod
+expect_invalid "${target[@]}" --name custom- handoff-test team.prod
 
 bash "$root/tools/ci-checks/tests/handoff_operations.sh"

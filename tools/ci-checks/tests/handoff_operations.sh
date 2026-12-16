@@ -75,7 +75,7 @@ case "$1" in
       exit
     fi
     [[ $# == 6 && $2 == deployments,statefulsets,pods && $3 == --selector &&
-       $4 == app.kubernetes.io/instance=team.prod && $5 == --output && $6 == json &&
+       $4 == app.kubernetes.io/instance=team.prod,app.kubernetes.io/name=busbar && $5 == --output && $6 == json &&
        -s lease/manifest ]] || exit 2
     printf 'preflight\n' >> events
     cat resources

@@ -105,7 +105,10 @@ spec:
           {{- end }}
         initialDelaySeconds: 3
         periodSeconds: 10
-      {{- if gt $preStop 0 }}
+      {{- /* lifecycle sleep (PodLifecycleSleepAction) is on by default only from
+             Kubernetes 1.30; older API servers drop the field and reject a preStop
+             with no handler, and distroless has no shell for an exec fallback. */}}
+      {{- if and (gt $preStop 0) (semverCompare ">=1.30-0" .Capabilities.KubeVersion.Version) }}
       lifecycle:
         preStop:
           sleep:

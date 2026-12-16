@@ -86,6 +86,7 @@ tests:
     set:
       governance.dbPath: null
       governance.persistence.mountPath: /data
+      config.plugins.enabled: true
       config.store.module: sqlite
       config.store.settings.db_path: /data/busbar.db
     asserts:
@@ -98,6 +99,7 @@ tests:
     template: statefulset.yaml
     set:
       governance.persistence.mountPath: /data
+      config.plugins.enabled: true
       config.store.module: sqlite
       config.store.settings.db_path: /data-other/busbar.db
     asserts:
@@ -561,3 +563,44 @@ tests:
     asserts:
       - failedTemplate:
           errorPattern: existing Deployment fixed-workload has different selector labels.*restore the original selector labels
+  - it: ignores a sibling subchart's workload and pods in the same release
+    template: deployment.yaml
+    release: *handoff-release
+    set:
+      governance.enabled: false
+    kubernetesProvider:
+      scheme: *handoff-scheme
+      objects:
+        - apiVersion: apps/v1
+          kind: Deployment
+          metadata:
+            name: unrelated
+            namespace: other-namespace
+        - apiVersion: apps/v1
+          kind: StatefulSet
+          metadata:
+            name: handoff-redis
+            namespace: handoff-test
+            labels:
+              app.kubernetes.io/instance: handoff
+              app.kubernetes.io/name: redis
+        - apiVersion: v1
+          kind: Pod
+          metadata:
+            name: handoff-redis-0
+            namespace: handoff-test
+            labels:
+              app.kubernetes.io/instance: handoff
+              app.kubernetes.io/name: redis
+    asserts:
+      - hasDocuments:
+          count: 1
+  - it: rejects a non-memory config.store in governance mode without the plugin subsystem
+    template: statefulset.yaml
+    set:
+      governance.persistence.mountPath: /data
+      config.store.module: sqlite
+      config.store.settings.db_path: /data/busbar.db
+    asserts:
+      - failedTemplate:
+          errorPattern: 'config\.store\.module="sqlite" is a store PLUGIN, but config\.plugins\.enabled is not true'

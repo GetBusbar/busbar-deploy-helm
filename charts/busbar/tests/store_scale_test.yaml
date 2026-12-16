@@ -33,12 +33,38 @@ tests:
   - it: allows replicaCount > 1 when a non-memory store is configured
     set:
       replicaCount: 2
+      config.plugins.enabled: true
       config.store:
         module: postgres
     asserts:
       - matchRegex:
           path: data["config.yaml"]
           pattern: 'module: postgres'
+  - it: rejects a non-memory config.store without the plugin subsystem
+    set:
+      replicaCount: 3
+      config.store:
+        module: postgres
+    asserts:
+      - failedTemplate:
+          errorPattern: 'config\.store\.module="postgres" is a store PLUGIN, but config\.plugins\.enabled is not true'
+  - it: rejects a non-memory config.store with plugins explicitly disabled
+    set:
+      config.plugins.enabled: false
+      config.store:
+        module: postgres
+    asserts:
+      - failedTemplate:
+          errorPattern: 'config\.plugins\.enabled is not true'
+  - it: trusts an existingConfigMap to wire its own store plugins
+    set:
+      existingConfigMap: my-config
+      replicaCount: 3
+      config.store:
+        module: postgres
+    asserts:
+      - hasDocuments:
+          count: 0
   - it: allows autoscaling capped at maxReplicas=1 with the in-memory store
     set:
       autoscaling.enabled: true

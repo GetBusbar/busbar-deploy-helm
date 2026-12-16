@@ -84,8 +84,8 @@ terminationGracePeriodSeconds: 60
 
 # -- PreStop native sleep duration in seconds (Kubernetes PodLifecycleSleepAction,
 # works with distroless images without a shell) so kube-proxy/EndpointSlice updates
-# propagate before the process receives SIGTERM. Set to 0 to omit the preStop hook
-# on Kubernetes clusters older than 1.29.
+# propagate before the process receives SIGTERM. The hook renders only on Kubernetes
+# 1.30 or later, where the sleep action is on by default. Set to 0 to omit it everywhere.
 preStopSleepSeconds: 5
 
 # -- Ephemeral /tmp volume settings (mounted writable when readOnlyRootFilesystem is true).
