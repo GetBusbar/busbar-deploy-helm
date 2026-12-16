@@ -12,14 +12,14 @@ The official Helm chart for running [Busbar](https://github.com/GetBusbar/busbar
 | **Busbar** | `1.6.0` (`appVersion`) |
 | **Image** | `getbusbar/busbar:1.6.0` |
 | **Kubernetes** | `>=1.24.0-0` |
-| **Helm repository** | `https://getbusbar.github.io/busbar-deploy-helm` |
+| **Helm repository** | `https://getbusbar.com/helm` |
 | **License** | `Apache-2.0` |
 | **Links** | [Busbar](https://github.com/GetBusbar/busbar) · [Plugin Guide](https://github.com/GetBusbar/busbar/blob/main/docs/plugins.md) · [Chart README](charts/busbar/README.md) · [Changelog](charts/busbar/CHANGELOG.md) |
 
 ## Install
 
 ```console
-helm repo add busbar https://getbusbar.github.io/busbar-deploy-helm
+helm repo add busbar https://getbusbar.com/helm
 helm repo update
 helm install my-busbar busbar/busbar --namespace busbar --create-namespace -f my-values.yaml
 helm test my-busbar --namespace busbar
@@ -165,10 +165,10 @@ Unit tests use [helm-unittest](https://github.com/helm-unittest/helm-unittest). 
 
 ## Helm repository
 
-The chart repository is `https://getbusbar.github.io/busbar-deploy-helm`:
+The chart repository is `https://getbusbar.com/helm`:
 
-- Index: `https://getbusbar.github.io/busbar-deploy-helm/index.yaml`
-- Chart archives: `https://getbusbar.github.io/busbar-deploy-helm/busbar-<version>.tgz`
+- Index: `https://getbusbar.com/helm/index.yaml`
+- Chart archives: `https://getbusbar.com/helm/busbar-<version>.tgz`
 
 The former URL, `https://getbusbar.github.io/busbar-deploy-helm`, still works as a redirect for a transition period. Update your `helm repo add` to the new URL. [`docs/index.yaml`](docs/index.yaml) is the historical index for chart versions up to `0.2.10` and is not used for new releases.
 
