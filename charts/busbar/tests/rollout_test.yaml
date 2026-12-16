@@ -93,3 +93,65 @@ tests:
     asserts:
       - failedTemplate:
           errorMessage: 'podAnnotations must not set reserved chart-managed key "checksum/secret"'
+  # Without a strategy Kubernetes rolls pods, running the old and new busbar
+  # versions against the same store mid-upgrade. Recreate is the default.
+  - it: defaults the Deployment strategy to Recreate
+    template: deployment.yaml
+    asserts:
+      - equal:
+          path: spec.strategy
+          value:
+            type: Recreate
+  - it: keeps Recreate with a shared store and several replicas
+    template: deployment.yaml
+    set:
+      replicaCount: 3
+      config.plugins.enabled: true
+      config.store:
+        module: postgres
+    asserts:
+      - equal:
+          path: spec.strategy
+          value:
+            type: Recreate
+  - it: renders Recreate when strategy is null
+    template: deployment.yaml
+    set:
+      strategy: null
+    asserts:
+      - equal:
+          path: spec.strategy
+          value:
+            type: Recreate
+  - it: renders an explicit RollingUpdate strategy verbatim
+    template: deployment.yaml
+    set:
+      strategy:
+        type: RollingUpdate
+        rollingUpdate:
+          maxSurge: 0
+          maxUnavailable: 1
+    asserts:
+      - equal:
+          path: spec.strategy
+          value:
+            type: RollingUpdate
+            rollingUpdate:
+              maxSurge: 0
+              maxUnavailable: 1
+  - it: rejects a rollingUpdate block with Recreate
+    template: deployment.yaml
+    set:
+      strategy:
+        rollingUpdate:
+          maxSurge: 1
+    asserts:
+      - failedTemplate:
+          errorPattern: "/strategy.: .not. failed"
+  - it: rejects an unknown strategy type
+    template: deployment.yaml
+    set:
+      strategy.type: OnDelete
+    asserts:
+      - failedTemplate:
+          errorPattern: "/strategy/type.: value must be one of"

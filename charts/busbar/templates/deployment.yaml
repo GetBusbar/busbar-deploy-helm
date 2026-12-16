@@ -14,6 +14,12 @@ spec:
   {{- if not .Values.autoscaling.enabled }}
   replicas: {{ .Values.replicaCount }}
   {{- end }}
+  strategy:
+    {{- with .Values.strategy }}
+    {{- toYaml . | nindent 4 }}
+    {{- else }}
+    type: Recreate
+    {{- end }}
   selector:
     matchLabels:
       {{- include "busbar.selectorLabels" . | nindent 6 }}

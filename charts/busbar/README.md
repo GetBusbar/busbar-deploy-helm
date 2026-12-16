@@ -371,6 +371,7 @@ networkPolicy:
 | `nameOverride` | Override the chart name | `""` |
 | `fullnameOverride` | Override the full resource name | `""` |
 | `replicaCount` | Replicas (stateless mode) | `1` |
+| `strategy` | Deployment update strategy. `Recreate` keeps two busbar versions off the same store during an upgrade; set `type: RollingUpdate` only if both versions may share it | `{type: Recreate}` |
 | `serviceAccount.create` | Create a ServiceAccount | `true` |
 | `serviceAccount.name` | ServiceAccount name | `""` |
 | `serviceAccount.annotations` | ServiceAccount annotations | `{}` |

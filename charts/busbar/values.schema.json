@@ -25,6 +25,23 @@
     "nameOverride": { "type": "string" },
     "fullnameOverride": { "type": "string" },
     "replicaCount": { "type": "integer", "minimum": 0 },
+    "strategy": {
+      "type": ["object", "null"],
+      "additionalProperties": false,
+      "properties": {
+        "type": { "type": "string", "enum": ["Recreate", "RollingUpdate"] },
+        "rollingUpdate": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "maxSurge": { "type": ["integer", "string"] },
+            "maxUnavailable": { "type": ["integer", "string"] }
+          }
+        }
+      },
+      "if": { "required": ["type"], "properties": { "type": { "const": "Recreate" } } },
+      "then": { "not": { "required": ["rollingUpdate"] } }
+    },
     "serviceAccount": {
       "type": "object",
       "additionalProperties": false,
