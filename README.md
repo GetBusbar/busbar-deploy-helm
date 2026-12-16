@@ -1,100 +1,179 @@
-# busbar Helm charts
+# busbar-deploy-helm
 
 [![Artifact Hub](https://img.shields.io/endpoint?url=https://artifacthub.io/badge/repository/busbar-helm-charts)](https://artifacthub.io/packages/search?repo=busbar-helm-charts)
-[![License: Apache 2.0](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
+[![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
 
-The official Helm chart repository for [busbar](https://getbusbar.com), a Rust LLM gateway.
+The official Helm chart for running [Busbar](https://github.com/GetBusbar/busbar) 1.6.0 on Kubernetes. Busbar is a Rust LLM gateway with a public data plane and a separate admin plane. The admin plane listens on loopback by default and requires mTLS when exposed. This repository is a standalone deployment tool. It is not part of the Busbar binary.
 
-## Usage
+| | |
+|---|---|
+| **Kind** | Helm chart (`apiVersion: v2`, `type: application`) |
+| **Chart** | `busbar` `0.4.0` |
+| **Busbar** | `1.6.0` (`appVersion`) |
+| **Image** | `getbusbar/busbar:1.6.0` |
+| **Kubernetes** | `>=1.24.0-0` |
+| **Helm repository** | `https://getbusbar.com/helm` |
+| **License** | `Apache-2.0` |
+| **Links** | [Busbar](https://github.com/GetBusbar/busbar) · [Plugin Guide](https://github.com/GetBusbar/busbar/blob/main/docs/plugins.md) · [Chart README](charts/busbar/README.md) · [Changelog](charts/busbar/CHANGELOG.md) |
+
+## Install
 
 ```console
 helm repo add busbar https://getbusbar.com/helm
 helm repo update
-helm install my-busbar busbar/busbar -f my-values.yaml
+helm install my-busbar busbar/busbar --namespace busbar --create-namespace -f my-values.yaml
+helm test my-busbar --namespace busbar
 ```
 
-`config` is **required** and has no default. busbar is a gateway in front of upstream LLM
-providers, so there is no meaningful zero-config install: with no `providers` map the binary
-exits 1 at boot. `helm install` with no `config` therefore **fails the render** and prints the
-minimal config you need, rather than handing you a `CrashLoopBackOff`.
+`config` is **required** and has no default. Busbar is a proxy in front of upstream LLM providers, and without a `providers` map it refuses to boot. If you run `helm install` without `config`, the render fails and prints the minimal config you need, so you get an error up front instead of a `CrashLoopBackOff`.
 
-See the [chart README](charts/busbar/README.md) for the full values reference and examples.
+The [chart README](charts/busbar/README.md) has the full values reference and examples. The defaults are documented inline in [`values.yaml`](charts/busbar/values.yaml) and enforced by [`values.schema.json`](charts/busbar/values.schema.json).
+
+## Capabilities
+
+| Area | What the chart provides |
+|---|---|
+| Workloads | A `Deployment` for stateless installs (HPA supported). A `StatefulSet` with a PVC and `replicas: 1` when `governance.enabled=true`. |
+| Services | A data-plane `ClusterIP` Service, an optional admin Service (requires mTLS) and a headless Service. |
+| Ingress | Optional Ingress in front of the data plane. |
+| TLS | Data-plane TLS (`dataTLS`) and admin-plane mTLS (`adminTLS`), optionally issued by cert-manager (`Certificate`). |
+| Availability | PodDisruptionBudget, HorizontalPodAutoscaler (stateless mode), `terminationGracePeriodSeconds: 60` for draining in-flight LLM/SSE streams, and a native `preStop` sleep (`preStopSleepSeconds: 5`). |
+| Network | Optional `NetworkPolicy`. |
+| Image pinning | `image.tag` and/or `image.digest` (renders `repository@digest` or `repository:tag@digest`). If both are empty, the tag defaults to the chart `appVersion`. |
+| Plugins | `extraVolumes` / `extraVolumeMounts` for mounting signed 1.6.0 plugins or `plugins.fetch` download targets. |
+| Health | A `helm test` connection hook. |
+
+### Hardened defaults
+
+- **Pod `podSecurityContext`:** `runAsNonRoot: true`, `runAsUser`/`runAsGroup`/`fsGroup` `65532`, `seccompProfile: RuntimeDefault`.
+- **Container `securityContext`:** `runAsNonRoot: true`, `runAsUser: 65532`, `readOnlyRootFilesystem: true`, `allowPrivilegeEscalation: false`, `capabilities.drop: [ALL]`, `seccompProfile: RuntimeDefault`.
+- A writable `/tmp` `emptyDir` capped by `tmpVolume.sizeLimit` (`256Mi`), so temporary files cannot fill the node disk.
+- Resources: requests `cpu: 100m` / `memory: 64Mi`, limits `cpu: "1"` / `memory: 1Gi`.
+- `preStopSleepSeconds` uses the Kubernetes `PodLifecycleSleepAction`, which works with distroless images that have no shell. On clusters older than 1.29, set it to `0` to omit the hook.
 
 ## The two-listener model
 
-busbar always runs **two separate listeners**:
+Busbar always runs **two separate listeners**:
 
-- **Data plane** (`0.0.0.0:8080`) — public LLM proxy traffic. Fronted by a `ClusterIP` Service and,
-  optionally, an Ingress.
-- **Admin plane** (`admin_listen`, default loopback `127.0.0.1:8081`) — the runtime admin API.
+- **Data plane** (`0.0.0.0:8080`): public LLM proxy traffic. It is fronted by a `ClusterIP` Service and optionally an Ingress.
+- **Admin plane** (`admin_listen`, default loopback `127.0.0.1:8081`): the runtime admin API.
 
-busbar enforces a **boot-guard**: a non-loopback `admin_listen` *refuses to boot* unless the admin
-listener requires **mTLS** (`admin_tls` with a `client_ca`). busbar 1.6.0 has no insecure waiver.
+Busbar enforces an admin **boot-guard**. A non-loopback `admin_listen` refuses to boot unless the admin listener requires **mTLS** (`admin_tls` with a `client_ca`). Busbar 1.6.0 has no insecure waiver.
 
-The chart is secure by default: the admin plane stays on loopback and is **not** exposed, so the
-admin boot-guard is always satisfied. To expose the admin plane (`service.admin.enabled=true`)
-you must also enable `adminTLS.enabled=true` (mTLS, ideally via cert-manager), or the chart fails
-the render with a clear message.
+By default the chart keeps the admin plane on loopback and does **not** expose it, so the boot-guard is always satisfied. To expose it with `service.admin.enabled=true`, you must also set `adminTLS.enabled=true` (mTLS, ideally issued by cert-manager). Without it, the chart fails the render.
 
-## Config mutability
+## Configuration (Busbar 1.6.0)
 
-busbar 1.6 keeps config in `config.yaml` and the configured Store; the 1.5 overlay file
-(`config.overlay`) is retired and the engine refuses it. `configMutability.mode` defaults to
-`locked` (a Helm release is a GitOps deployment; you change config with `helm upgrade`). For
-admin-API config mutation set `configMutability.mode=none` and `config.config.locked: false`;
-mutations then persist through the configured `config.store`. `mode=overlay` no longer exists.
+`config` is rendered into a ConfigMap, mounted at `/etc/busbar/config.yaml` and exposed through `BUSBAR_CONFIG`. The chart **always** manages `listen`, `admin_listen` and `tls` (from `dataTLS`), plus `admin_tls` when `adminTLS.enabled=true`. Do not set these keys in `config`, because the render fails if you do.
 
-## Governance
+### Signed plugins
 
-With `governance.enabled=true`, busbar owns single-writer state, so the chart deploys a
-**StatefulSet with a PVC and `replicas: 1`**. Horizontal scale of a shared single-writer store is
-not supported. Stateless (no-governance) deployments use a Deployment and support the HPA.
+To mount signed 1.6.0 plugins from a volume, use `extraVolumes` and `extraVolumeMounts`, then point `config.plugins` at the mount:
 
-`memory` is the one store compiled into busbar 1.6.0, so `governance.store.module` defaults to it
-(ephemeral). Every durable store is a signed **store** plugin built against the 1.6.0 SDK (a 1.5.x
-store plugin no longer loads) that you mount yourself; naming any other module without also wiring
-`config.plugins` fails the render.
+```yaml
+config:
+  providers:
+    # Required. Render without `config` to print the minimal block,
+    # or see charts/busbar/README.md.
+  plugins:
+    enabled: true
+    dir: /etc/busbar/plugins
 
-## Contributing
+extraVolumes:
+  - name: busbar-plugins
+    persistentVolumeClaim:
+      claimName: busbar-plugins
 
-Charts live under `charts/`. Test a change with `helm unittest charts/busbar` (the
-[helm-unittest](https://github.com/helm-unittest/helm-unittest) suites in `charts/busbar/tests`)
-and `cargo test --manifest-path tools/ci-checks/Cargo.toml` (the `bump-chart` release helper and the CI-configuration checks). `ct.yaml`
-configures [chart-testing](https://github.com/helm/chart-testing) lint and install runs against the
-`charts/busbar/ci/*-values.yaml` fixtures.
+extraVolumeMounts:
+  - name: busbar-plugins
+    mountPath: /etc/busbar/plugins
+    readOnly: true
+```
 
-GitLab push and merge-request pipelines run `chart-tests` on a native Mac runner.
-The job runs Helm unit tests, `helm lint --strict` and `helm template` over all
-`ci/*-values.yaml` fixtures, shell and Ruby harnesses, and Rust formatting and
-tests for `tools/ci-checks`.
-Historically, containerized job 190857 had a 256 MiB limit and measured a
-186 MiB cgroup peak with zero memory pressure events.
-For real installation testing, start a web
-pipeline with `RUN_CHART_INSTALL=true`, then play `chart-install`. It creates a kind
-cluster and runs `helm install --wait` and `helm test` for the default, governance,
-and mutable fixtures. It requires privileged Docker on an arm runner; the current
-on-prem pool does not provide that, so a green ordinary pipeline does not prove a
-successful cluster installation. The admin-mtls fixture remains render-tested only.
+### Config mutability
+
+Busbar 1.6.0 keeps config in `config.yaml` and in the configured Store. `configMutability.mode` defaults to `locked`, because a Helm release is a GitOps deployment and config changes go through `helm upgrade`. If you want to change config through the admin API, set `configMutability.mode=none` and `config.config.locked: false`. Mutations then persist through the configured `config.store`.
+
+### Governance
+
+With `governance.enabled=true`, Busbar owns single-writer store state. The chart then deploys a **StatefulSet with a PVC and `replicas: 1`** and ignores `replicaCount`. Horizontal scaling of a shared single-writer store is not supported.
+
+`memory` is the only store compiled into Busbar 1.6.0, so `governance.store.module` defaults to it. That store is ephemeral. Every durable store is a signed **store** plugin built against the 1.6.0 SDK, and you mount it yourself as shown above. If you name any other module without also wiring `config.plugins`, the render fails.
+
+### Render-time checks
+
+The chart fails the render for these specific misconfigurations:
+
+- `config` is missing (no `providers`).
+- `config` sets a chart-managed key (`listen`, `admin_listen`, `tls`, `admin_tls`).
+- The admin Service is exposed without `adminTLS.enabled=true`.
+- `governance.store.module` is not `memory` and `config.plugins` is not wired.
+
+Values are also checked against [`values.schema.json`](charts/busbar/values.schema.json). These checks do **not** validate every configuration that the Busbar engine can reject at boot. Review the engine's own configuration documentation as well.
+
+## Upgrading from Busbar 1.5.5
+
+Changes to account for before you upgrade a 1.5.5 release to chart `0.4.0` / Busbar 1.6.0:
+
+- **Overlay retired.** The 1.5 overlay file (`config.overlay`) is gone, and the 1.6.0 engine refuses it. `configMutability.mode=overlay` no longer exists, so use `locked` (default) or `none` as described above.
+- **Store plugins.** Busbar 1.6.0 cannot load 1.5.x store plugins. Replace each one with a signed plugin **built against the 1.6.0 SDK** before you upgrade.
+- **Admin plane.** Busbar 1.6.0 has no insecure waiver for a non-loopback admin listener, so an exposed admin plane requires `adminTLS.enabled=true`.
+- **Memory limit.** The default container memory limit is `1Gi` (it was `256Mi`).
+
+### Handoff scripts
+
+The repository ships operator scripts for a controlled upgrade and rollback:
+
+- [`scripts/handoff-preflight.sh`](scripts/handoff-preflight.sh): pre-upgrade checks. Run this first.
+- [`scripts/handoff-upgrade.sh`](scripts/handoff-upgrade.sh): performs the upgrade.
+- [`scripts/handoff-rollback.sh`](scripts/handoff-rollback.sh): rolls back a release.
+- [`scripts/handoff-operation.sh`](scripts/handoff-operation.sh): shared operation logic used by the scripts above.
+
+Read each script's arguments and behavior before you run it. Do not assume a particular target or rollback revision.
+
+If you operate the release with Helm directly, set the Kubernetes context and namespace explicitly. Select the rollback revision from the release history rather than relying on defaults:
+
+```console
+helm --kube-context <context> --namespace <namespace> history my-busbar
+helm --kube-context <context> --namespace <namespace> upgrade my-busbar busbar/busbar --version 0.4.0 -f my-values.yaml
+helm --kube-context <context> --namespace <namespace> rollback my-busbar <REVISION>
+```
+
+Plain `helm upgrade` and `helm rollback` do not run the preflight checks in the handoff scripts.
+
+## Building & Testing
+
+The chart lives in `charts/busbar`.
+
+```sh
+# Helm unit tests (helm-unittest suites in charts/busbar/tests)
+helm unittest charts/busbar
+
+# Strict lint and render of every CI values fixture
+for f in charts/busbar/ci/*-values.yaml; do
+  helm lint --strict charts/busbar -f "$f"
+  helm template busbar charts/busbar -f "$f" > /dev/null
+done
+
+# Release helper (bump-chart) and repository configuration checks
+cargo test --manifest-path tools/ci-checks/Cargo.toml
+```
+
+Unit tests use [helm-unittest](https://github.com/helm-unittest/helm-unittest). [`ct.yaml`](ct.yaml) configures [chart-testing](https://github.com/helm/chart-testing) lint and install runs against the `charts/busbar/ci/*-values.yaml` fixtures.
+
+**Coverage.** Every routine CI run covers unit tests, strict lint and render checks. Cluster installation testing is a separate, manually triggered run: it installs the chart into a kind cluster (`helm install --wait` plus `helm test`) for the `default`, `governance` and `mutable` fixtures, and it needs privileged Docker. A green routine run does not by itself prove that the chart installs successfully. The `admin-mtls` fixture is only tested at render time.
+
+## Helm repository
+
+The chart repository is `https://getbusbar.com/helm`:
+
+- Index: `https://getbusbar.com/helm/index.yaml`
+- Chart archives: `https://getbusbar.com/helm/busbar-<version>.tgz`
+
+The former URL, `https://getbusbar.github.io/busbar-deploy-helm`, still works as a redirect for a transition period. Update your `helm repo add` to the new URL. [`docs/index.yaml`](docs/index.yaml) is the historical index for chart versions up to `0.2.10` and is not used for new releases.
+
+Chart releases are final-only (no release-candidate chart versions). To report a vulnerability, see [SECURITY.md](SECURITY.md).
 
 ## License
 
-[Apache-2.0](LICENSE) © Busbar, Inc.
-
-## Repository index and releasing a chart
-
-The Helm repository is `https://getbusbar.com/helm` (`https://getbusbar.com/helm/index.yaml`, charts at
-`https://getbusbar.com/helm/busbar-<version>.tgz`). It is served by the getbusbar.com site Worker from the Busbar
-downloads bucket (R2). GitLab is the source: the chart's release job uploads there, nothing is pushed to GitHub.
-
-The former repository URL, `https://getbusbar.github.io/busbar-deploy-helm`, is kept for a transition period as
-a redirect and an index pointing at the new URL (the `gh-pages` branch); update your `helm repo add` to the new URL.
-`docs/index.yaml` is the historical index of the charts up to 0.2.10 (GitHub release assets): the first R2 publish
-backfills them into the bucket, and it is not used afterwards.
-
-To release: bump `version` and `appVersion` in `charts/busbar/Chart.yaml`, merge to `main` through the
-usual dev, qa, main promotion, then push the **protected** tag `chart-vX.Y.Z` (X.Y.Z equal to the chart
-`version`) on a commit that is on `main`. The `chart-publish` job (`scripts/ci/publish_chart.sh`) packages
-the chart, merges its entry into the served index and uploads the chart and then the index with its GitLab
-id_token (keyless; the Worker admits only this project, only a final `chart-v` tag, only the `prod`
-environment). It refuses an unprotected ref, a tag that disagrees with `Chart.yaml`, a commit that is not on
-`main`, and a version that is already published. Chart releases are final-only: no `-rc` chart tags.
+Apache-2.0. See [LICENSE](LICENSE).
