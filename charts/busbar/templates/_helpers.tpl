@@ -368,8 +368,11 @@ failureThreshold: {{ add 1 (div (add $budget (sub $period 1)) $period) }}
 {{- range $kind := list "Deployment" "StatefulSet" -}}
 {{- range (lookup "apps/v1" $kind $.Release.Namespace "").items -}}
 {{- $labels := .metadata.labels | default dict -}}
-{{- $isBusbar := or (eq (get $labels "app.kubernetes.io/name") $appName) (hasPrefix "busbar-" (get $labels "helm.sh/chart" | default "")) -}}
-{{- if and (eq (get $labels "app.kubernetes.io/instance") $.Release.Name) $isBusbar (or (ne $kind $targetKind) (ne .metadata.name $targetName)) -}}
+{{- /* Ours: the selector labels, or (after a nameOverride change moved app.kubernetes.io/name) this chart's
+       Helm-managed controller labels, so renaming via nameOverride cannot slip past the guard. */ -}}
+{{- $sameName := eq (get $labels "app.kubernetes.io/name") $appName -}}
+{{- $thisChart := and (eq (get $labels "app.kubernetes.io/managed-by") "Helm") (hasPrefix (printf "%s-" $.Chart.Name) (get $labels "helm.sh/chart" | default "")) -}}
+{{- if and (eq (get $labels "app.kubernetes.io/instance") $.Release.Name) (or $sameName $thisChart) (or (ne $kind $targetKind) (ne .metadata.name $targetName)) -}}
 {{- $reason := ternary "governance mode switch" "workload rename" (ne $kind $targetKind) -}}
 {{- fail (printf "%s requires governance.workloadPaused=true in the outgoing mode and deletion of the outgoing %s %s and its pods before continuing" $reason $kind .metadata.name) -}}
 {{- end -}}
@@ -381,9 +384,11 @@ failureThreshold: {{ add 1 (div (add $budget (sub $period 1)) $period) }}
 {{- if not (and .Release.IsUpgrade (eq (get $targetLabels "app.kubernetes.io/instance") .Release.Name) (eq (get $targetLabels "app.kubernetes.io/name") $appName) (not (get $targetMetadata "deletionTimestamp"))) -}}
 {{- range (lookup "v1" "Pod" .Release.Namespace "").items -}}
 {{- $labels := .metadata.labels | default dict -}}
-{{- /* Existing workload pods carry the instance label plus either the current app name or a busbar-* chart label (catching nameOverride renames while ignoring sibling subcharts and the Helm test pod). */ -}}
-{{- $isBusbarPod := or (eq (get $labels "app.kubernetes.io/name") $appName) (hasPrefix "busbar-" (get $labels "helm.sh/chart" | default "")) -}}
-{{- if and (eq (get $labels "app.kubernetes.io/instance") $.Release.Name) $isBusbarPod -}}
+{{- /* Existing workload pods carry the selector labels, or (after a nameOverride change) this chart's
+       Helm-managed labels; sibling subcharts and the Helm test pod lack both. */ -}}
+{{- $sameName := eq (get $labels "app.kubernetes.io/name") $appName -}}
+{{- $thisChart := and (eq (get $labels "app.kubernetes.io/managed-by") "Helm") (hasPrefix (printf "%s-" $.Chart.Name) (get $labels "helm.sh/chart" | default "")) -}}
+{{- if and (eq (get $labels "app.kubernetes.io/instance") $.Release.Name) (or $sameName $thisChart) -}}
 {{- fail (printf "workload handoff requires deletion of outgoing pod %s before continuing" .metadata.name) -}}
 {{- end -}}
 {{- end -}}

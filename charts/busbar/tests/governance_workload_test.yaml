@@ -20,6 +20,15 @@ tests:
       - equal:
           path: spec.volumeClaimTemplates[0].metadata.labels["app.kubernetes.io/instance"]
           value: RELEASE-NAME
+  - it: StatefulSet pod and container use the RuntimeDefault seccomp profile
+    template: statefulset.yaml
+    asserts:
+      - equal:
+          path: spec.template.spec.securityContext.seccompProfile.type
+          value: RuntimeDefault
+      - equal:
+          path: spec.template.spec.containers[0].securityContext.seccompProfile.type
+          value: RuntimeDefault
   - it: pins the single-writer StatefulSet to one replica
     template: statefulset.yaml
     set:
@@ -487,10 +496,11 @@ tests:
     asserts:
       - failedTemplate:
           errorPattern: workload rename requires governance.workloadPaused=true.*StatefulSet old-name
-  - it: blocks a live governance nameOverride rename while the outgoing StatefulSet still exists
+  - it: blocks a live nameOverride rename whose outgoing StatefulSet carries the old app name label
     template: statefulset.yaml
     release: *handoff-release
     set:
+      governance.enabled: true
       nameOverride: gw
     kubernetesProvider:
       scheme: *handoff-scheme
@@ -506,12 +516,45 @@ tests:
             name: handoff-busbar
             namespace: handoff-test
             labels:
+              helm.sh/chart: busbar-0.4.0
+              app.kubernetes.io/managed-by: Helm
               app.kubernetes.io/instance: handoff
               app.kubernetes.io/name: busbar
-              helm.sh/chart: busbar-0.4.0
     asserts:
       - failedTemplate:
           errorPattern: workload rename requires governance.workloadPaused=true.*StatefulSet handoff-busbar
+  - it: ignores a sibling chart's controller in the same release when nameOverride changes
+    template: statefulset.yaml
+    release: *handoff-release
+    set:
+      governance.enabled: true
+      nameOverride: gw
+    kubernetesProvider:
+      scheme: *handoff-scheme
+      objects:
+        - apiVersion: apps/v1
+          kind: Deployment
+          metadata:
+            name: unrelated
+            namespace: other-namespace
+        - apiVersion: apps/v1
+          kind: StatefulSet
+          metadata:
+            name: handoff-redis
+            namespace: handoff-test
+            labels:
+              helm.sh/chart: redis-1.2.3
+              app.kubernetes.io/managed-by: Helm
+              app.kubernetes.io/instance: handoff
+              app.kubernetes.io/name: redis
+        - apiVersion: v1
+          kind: Pod
+          metadata:
+            name: unrelated
+            namespace: other-namespace
+    asserts:
+      - hasDocuments:
+          count: 1
   - it: blocks a live install while an outgoing governance pod is terminating
     template: statefulset.yaml
     release: &handoff-install
