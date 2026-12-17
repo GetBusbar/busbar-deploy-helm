@@ -361,19 +361,22 @@ VALUES
   # upload, so the frozen docs/index.yaml never replaces the served one.
   setup
   lost_index_version=$version
-  if [ "$lost_index_version" = 0.4.0 ]; then
+  prior_r2_version=0.4.0
+  if [ "$lost_index_version" = "$prior_r2_version" ]; then
     lost_index_version=0.4.1
     (cd "$tmp/work" && export $gitenv && git checkout -q main)
     sed 's/^version: .*/version: 0.4.1/' "$tmp/work/charts/busbar/Chart.yaml" > "$tmp/work/charts/busbar/Chart.yaml.tmp"
     mv "$tmp/work/charts/busbar/Chart.yaml.tmp" "$tmp/work/charts/busbar/Chart.yaml"
     (cd "$tmp/work" && export $gitenv && git add charts/busbar/Chart.yaml && git commit -q -m "bump 0.4.1" && git push -q origin main && git tag -f "chart-v0.4.1" && git checkout -q --detach "chart-v0.4.1")
+  else
+    (cd "$tmp/work" && git tag -f "chart-v$prior_r2_version" main)
   fi
-  printf 'r2-era chart bytes' > "$tmp/store/busbar-0.4.0.tgz"
+  printf 'r2-era chart bytes' > "$tmp/store/busbar-$prior_r2_version.tgz"
   out=$(publish CI_COMMIT_TAG="chart-v$lost_index_version"); rc=$?
   printf '%s\n' "$out" > "$tmp/publish.log"
   t "e2e refuses to rebuild a lost index over R2 releases" test "$rc" -ne 0
-  t "e2e reports the lost index" has "$tmp/publish.log" "R2-era archive busbar-0.4.0.tgz returned HTTP 200"
-  t "e2e probes the first R2-era archive" has "$tmp/store/.requests" "HEAD busbar-0.4.0.tgz"
+  t "e2e reports the lost index" has "$tmp/publish.log" "R2-era archive busbar-$prior_r2_version.tgz returned HTTP 200"
+  t "e2e probes the first R2-era archive" has "$tmp/store/.requests" "HEAD busbar-$prior_r2_version.tgz"
   t "e2e makes no upload requests on a lost index" lacks "$tmp/store/.requests" "PUT "
   t "e2e leaves the index absent on a lost index" test ! -e "$tmp/store/index.yaml"
 

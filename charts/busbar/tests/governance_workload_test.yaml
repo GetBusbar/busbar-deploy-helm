@@ -23,7 +23,10 @@ tests:
       - equal:
           path: spec.template.metadata.labels["busbar.dev/component"]
           value: workload
-  - it: Deployment pod template carries busbar.dev/component workload label
+      - equal:
+          path: spec.template.metadata.labels["busbar.dev/chart"]
+          value: busbar
+  - it: Deployment pod template carries busbar.dev/component workload and busbar.dev/chart labels
     template: deployment.yaml
     set:
       governance.enabled: false
@@ -31,6 +34,9 @@ tests:
       - equal:
           path: spec.template.metadata.labels["busbar.dev/component"]
           value: workload
+      - equal:
+          path: spec.template.metadata.labels["busbar.dev/chart"]
+          value: busbar
   - it: StatefulSet pod and container use the RuntimeDefault seccomp profile
     template: statefulset.yaml
     asserts:
@@ -597,6 +603,38 @@ tests:
     asserts:
       - failedTemplate:
           errorPattern: workload handoff requires deletion of outgoing pod handoff-busbar-0
+  - it: blocks a workload rename when an outgoing pod carries busbar.dev/chart matching the chart name
+    template: statefulset.yaml
+    release: *handoff-release
+    set:
+      governance.enabled: true
+      nameOverride: gw
+    kubernetesProvider:
+      scheme: *handoff-scheme
+      objects:
+        - apiVersion: apps/v1
+          kind: Deployment
+          metadata:
+            name: unrelated
+            namespace: other-namespace
+        - apiVersion: apps/v1
+          kind: StatefulSet
+          metadata:
+            name: unrelated
+            namespace: other-namespace
+        - apiVersion: v1
+          kind: Pod
+          metadata:
+            name: handoff-busbar-0
+            namespace: handoff-test
+            labels:
+              busbar.dev/component: workload
+              busbar.dev/chart: busbar
+              app.kubernetes.io/instance: handoff
+              app.kubernetes.io/name: old-name
+    asserts:
+      - failedTemplate:
+          errorPattern: workload handoff requires deletion of outgoing pod handoff-busbar-0
   - it: blocks a live install even when its supplied holder matches an upgrade Lease
     template: statefulset.yaml
     release: *handoff-install
@@ -711,6 +749,38 @@ tests:
               busbar.dev/component: workload
               app.kubernetes.io/instance: handoff
               app.kubernetes.io/name: busbar
+    asserts:
+      - failedTemplate:
+          errorPattern: workload handoff requires deletion of outgoing pod handoff-busbar-0
+  - it: blocks a workload rename when an outgoing pod carries busbar.dev/chart matching the chart name
+    template: statefulset.yaml
+    release: *handoff-release
+    set:
+      governance.enabled: true
+      nameOverride: gw
+    kubernetesProvider:
+      scheme: *handoff-scheme
+      objects:
+        - apiVersion: apps/v1
+          kind: Deployment
+          metadata:
+            name: unrelated
+            namespace: other-namespace
+        - apiVersion: apps/v1
+          kind: StatefulSet
+          metadata:
+            name: unrelated
+            namespace: other-namespace
+        - apiVersion: v1
+          kind: Pod
+          metadata:
+            name: handoff-busbar-0
+            namespace: handoff-test
+            labels:
+              busbar.dev/component: workload
+              busbar.dev/chart: busbar
+              app.kubernetes.io/instance: handoff
+              app.kubernetes.io/name: old-name
     asserts:
       - failedTemplate:
           errorPattern: workload handoff requires deletion of outgoing pod handoff-busbar-0

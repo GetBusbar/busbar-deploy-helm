@@ -138,10 +138,13 @@ returning to an older chart. The handoff requires downtime.
 2. Wait for the outgoing controller and all of its pods, including terminating pods,
    to disappear. From this repository, run
    `scripts/handoff-preflight.sh --kube-context <context> <namespace> <release-name>`
-   and proceed only when it succeeds. It checks only resources whose
-   `app.kubernetes.io/name` is `busbar`; if you set `nameOverride`, add
-   `--name <nameOverride>` after the kubeconfig options. The script requires `kubectl`, `jq`, and
-   permission to list Deployments,
+   and proceed only when it succeeds. By default it checks resources whose
+   `app.kubernetes.io/name` or chart name is `busbar`; if you set `nameOverride`,
+   add `--name <nameOverride>`, and if an umbrella chart installs `busbar` under an
+   alias (for example `alias: gateway`), add `--chart-name <alias>` (plus `--name` if
+   `nameOverride` differs from the alias) after the kubeconfig options on
+   `handoff-preflight.sh`, `handoff-upgrade.sh`, and `handoff-rollback.sh`. The
+   script requires `kubectl`, `jq`, and permission to list Deployments,
    StatefulSets, and Pods in the release namespace.
 3. For a staged upgrade, run
    `scripts/handoff-upgrade.sh --kube-context <context> <namespace> <release-name> <chart>`
@@ -176,9 +179,10 @@ and retrying. The handoff scripts report cleanup failures and exit nonzero even
 when Helm succeeds.
 
 The upgrade script checks whether the target chart accepts the handoff holder
-before creating the Lease. It reads the local schema when available, using
-`tar` for a packaged chart. For other targets, it reads the chart defaults using
-`helm show values` and Ruby.
+before creating the Lease. It reads the local schema and dependencies when
+available, using `tar` for a packaged chart. For remote targets, it pulls the
+chart into a temporary directory with `helm pull` and runs the same archive
+inspection.
 
 On a live, unpaused install or upgrade, the chart rejects rendering if any outgoing
 controller carries the release's selector labels, even if its name differs from
@@ -414,7 +418,7 @@ networkPolicy:
 | `existingConfigMapHasProviders` | Mount the existing ConfigMap's `providers.yaml` key; nonempty `providersCatalog` also selects this key for compatibility | `false` |
 | `secrets.create` | Create a Secret from `secrets.data` | `true` |
 | `secrets.existingSecret` | Use an existing Secret | `""` |
-| `secrets.data` | Key/value secret data injected as env vars | `{}` |
+| `secrets.data` | Key/value secret data injected as env vars (rendered as base64 `data:`; keys dropped in the one-time upgrade off an older `stringData` release need one manual removal from the live Secret) | `{}` |
 | `governance.enabled` | Enable governance (StatefulSet + PVC, replicas=1) | `false` |
 | `governance.adminTokenEnv` | Secret key holding the 64-character lowercase SHA-256 hex digest of the admin token | `ADMIN_TOKEN_SHA256` |
 | `governance.store.module` | `store:` module. Non-`memory` needs a signed store plugin you supply | `memory` |

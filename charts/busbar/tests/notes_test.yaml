@@ -86,3 +86,28 @@ tests:
     asserts:
       - matchRegexRaw:
           pattern: 'config\.locked: true -> the admin API REFUSES config mutations'
+      - matchRegexRaw:
+          pattern: 'reloadOnConfigChange rolls the pods'
+  - it: tells the operator to rollout restart the StatefulSet when reloadOnConfigChange is false
+    release:
+      name: my-busbar
+      namespace: gw-ns
+    set:
+      reloadOnConfigChange: false
+    asserts:
+      - notMatchRegexRaw:
+          pattern: 'reloadOnConfigChange rolls the pods'
+      - matchRegexRaw:
+          pattern: 'kubectl -n gw-ns rollout restart statefulset/my-busbar'
+  - it: tells the operator to rollout restart the Deployment when reloadOnConfigChange is false
+    release:
+      name: my-busbar
+      namespace: gw-ns
+    set:
+      governance.enabled: false
+      reloadOnConfigChange: false
+    asserts:
+      - notMatchRegexRaw:
+          pattern: 'reloadOnConfigChange rolls the pods'
+      - matchRegexRaw:
+          pattern: 'kubectl -n gw-ns rollout restart deployment/my-busbar'

@@ -118,14 +118,16 @@ tests:
       - matchRegex:
           path: metadata.name
           pattern: '^team-prod-busbar-[a-f0-9]{10}-data$'
-  - it: preserves the spelling of boolean-like Secret keys
+  - it: preserves the spelling of boolean-like Secret keys and renders base64 data
     template: secret.yaml
     set:
       secrets.data.NO: test-key
     asserts:
       - equal:
-          path: stringData["NO"]
-          value: test-key
+          path: data["NO"]
+          value: dGVzdC1rZXk=
+      - notExists:
+          path: stringData
   - it: hashes the final b in a 59-character fullname for the data Service
     template: service-data.yaml
     set:
@@ -345,3 +347,21 @@ tests:
       - equal:
           path: spec.tls[1].hosts[0]
           value: api.sub.example.com
+  - it: rejects multi-label ingress host covered only by a single-label wildcard in ingress.tls
+    template: ingress.yaml
+    set:
+      dataTLS.acceptPlaintext: false
+      dataTLS.enabled: true
+      dataTLS.existingSecret: data-tls
+      ingress.enabled: true
+      ingress.hosts:
+        - host: api.sub.example.com
+          paths:
+            - path: /
+      ingress.tls:
+        - secretName: wild-tls
+          hosts:
+            - "*.example.com"
+    asserts:
+      - failedTemplate:
+          errorPattern: ingress host "api\.sub\.example\.com" is not covered by ingress\.tls

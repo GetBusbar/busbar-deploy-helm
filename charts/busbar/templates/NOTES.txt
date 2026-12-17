@@ -112,8 +112,15 @@ CONFIG MUTABILITY
 {{- else }}
   configMutability.mode = {{ $mode }}
 {{- if eq $mode "locked" }}
+{{- if .Values.reloadOnConfigChange }}
   config.locked: true -> the admin API REFUSES config mutations. Change config by
   editing values and running `helm upgrade` (reloadOnConfigChange rolls the pods).
+{{- else }}
+  config.locked: true -> the admin API REFUSES config mutations. Change config by
+  editing values and running `helm upgrade`, then restart the workload to pick up
+  subPath ConfigMap changes (reloadOnConfigChange is false):
+    kubectl -n {{ .Release.Namespace }} rollout restart {{ if .Values.governance.enabled }}statefulset/{{ include "busbar.statefulSetName" . }}{{ else }}deployment/{{ include "busbar.fullname" . }}{{ end }}
+{{- end }}
 {{- else }}
   The chart writes no config.locked: you own it in .Values.config.config.
 {{- end }}

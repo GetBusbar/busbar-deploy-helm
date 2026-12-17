@@ -107,11 +107,34 @@ cat > "$HELM" <<'STUB'
 #!/usr/bin/env bash
 set -euo pipefail
 cd "$HANDOFF_TEST_DIR"
-if [[ $1 == show ]]; then
-  [[ $2 == values && ! -e lease ]] || exit 2
-  printf '%s\n' "$@" > show-args
-  [[ ${SHOW_ERROR:-0} == 0 ]] || exit 1
-  printf '%s' "${SHOW_VALUES:-}"
+if [[ $1 == pull ]]; then
+  [[ ! -e lease ]] || exit 2
+  printf '%s\n' "$@" > pull-args
+  [[ ${PULL_ERROR:-0} == 0 ]] || exit 1
+  pull_dest=
+  prev=
+  for a in "$@"; do
+    if [[ $prev == --destination ]]; then
+      pull_dest=$a
+      break
+    fi
+    prev=$a
+  done
+  [[ -n $pull_dest && -d $pull_dest ]] || exit 2
+  if [[ -n ${PULL_CHART:-} ]]; then
+    cp "$PULL_CHART" "$pull_dest/"
+  elif [[ -n ${PULL_VALUES:-} ]]; then
+    mkdir -p "$HANDOFF_TEST_DIR/pull-src/chart"
+    printf 'apiVersion: v2\nname: chart\nversion: 0.1.0\n' > "$HANDOFF_TEST_DIR/pull-src/chart/Chart.yaml"
+    printf '%s' "$PULL_VALUES" > "$HANDOFF_TEST_DIR/pull-src/chart/values.yaml"
+    tar -czf "$pull_dest/chart-0.1.0.tgz" -C "$HANDOFF_TEST_DIR/pull-src" chart
+    rm -rf "$HANDOFF_TEST_DIR/pull-src"
+  else
+    mkdir -p "$HANDOFF_TEST_DIR/pull-src/empty"
+    printf 'apiVersion: v2\nname: empty\nversion: 0.1.0\n' > "$HANDOFF_TEST_DIR/pull-src/empty/Chart.yaml"
+    tar -czf "$pull_dest/empty-0.1.0.tgz" -C "$HANDOFF_TEST_DIR/pull-src" empty
+    rm -rf "$HANDOFF_TEST_DIR/pull-src"
+  fi
   exit
 fi
 [[ -s lease/manifest ]] || exit 2
@@ -160,10 +183,10 @@ printf '%s\n' 'governance: {handoffHolder: ""}' > "$work/legacy/values.yaml"
 tar -czf "$work/legacy.tgz" -C "$work" legacy
 tar -czf "$work/current.tar.gz" -C "$root/charts" busbar
 for destination in "$work/legacy" "$work/legacy.tgz" "$work/current.tar.gz"; do
-  rm -f "$work/events"
-  SHOW_ERROR=1 run_handoff upgrade "$destination"
+  rm -f "$work/events" "$work/pull-args"
+  PULL_ERROR=1 run_handoff upgrade "$destination"
   expect_events 'create upgrade' preflight 'helm upgrade' 'get lease' delete
-  [[ ! -e $work/lease && ! -e $work/show-args ]] || exit 1
+  [[ ! -e $work/lease && ! -e $work/pull-args ]] || exit 1
   if [[ $destination == "$work/current.tar.gz" ]]; then
     grep -Fxq "governance.handoffHolder=$(cat "$work/helm-holder")" "$work/helm-args"
   elif grep -Fq governance.handoffHolder "$work/helm-args"; then
@@ -177,10 +200,11 @@ chart_flags=(--repo https://charts.example --version=0.2.10 --devel --ca-file 'c
   --username user --password=secret --pass-credentials --verify --keyring ring
   --prov --registry-config=registry --repository-config config --repository-cache=cache)
 for destination in repo/busbar oci://charts.example/busbar; do
-  rm -f "$work/events"
-  SHOW_VALUES='governance: {handoffHolder: ""}' \
+  rm -f "$work/events" "$work/pull-args"
+  PULL_CHART="$work/current.tar.gz" \
     run_handoff upgrade "$destination" "${chart_flags[@]}" --wait --timeout 2m
-  printf '%s\n' show values "$destination" "${chart_flags[@]}" | diff -u - "$work/show-args"
+  awk 'NR == 3 && $0 == "--destination" { skip = 1; next } skip { skip = 0; next } { print }' "$work/pull-args" |
+    diff -u <(printf '%s\n' pull "$destination" "${chart_flags[@]}") -
   grep -Fxq "governance.handoffHolder=$(cat "$work/helm-holder")" "$work/helm-args"
   expect_events 'create upgrade' preflight 'helm upgrade' 'get lease' delete
 done
@@ -193,7 +217,7 @@ if grep -Fq governance.handoffHolder "$work/helm-args"; then
 fi
 rm -f "$work/events"
 status=0
-output=$(SHOW_ERROR=1 run_handoff upgrade repo/missing 2>&1) || status=$?
+output=$(PULL_ERROR=1 run_handoff upgrade repo/missing 2>&1) || status=$?
 [[ $status == 1 && $output == *'could not inspect'* && ! -e $work/events && ! -e $work/lease ]] || exit 1
 
 for operation in rollback upgrade; do
@@ -394,18 +418,82 @@ holder_id=$(cat "$work/helm-holder")
 grep -Fxq "busbar-a.governance.handoffHolder=$holder_id" "$work/helm-args"
 grep -Fxq "busbar-b.governance.handoffHolder=$holder_id" "$work/helm-args"
 
+# Packaged umbrella with unpacked subchart directory (inspect_local_chart tar + unpacked subchart).
+tar -czf "$work/umbrella-deps-unpacked.tgz" -C "$work" umbrella-deps
 rm -f "$work/events" "$work/helm-args"
-SHOW_VALUES=$'common: &r\n  cpu: 1\nmybusbar:\n  resources: *r\n  governance:\n    handoffHolder: ""\n' run_handoff upgrade oci://registry.example/umbrella
+run_handoff upgrade "$work/umbrella-deps-unpacked.tgz"
+holder_id=$(cat "$work/helm-holder")
+grep -Fxq "busbar-a.governance.handoffHolder=$holder_id" "$work/helm-args"
+grep -Fxq "busbar-b.governance.handoffHolder=$holder_id" "$work/helm-args"
+
+# Umbrella with nested .tgz dependencies, distractor archives (gateway-helm, busbar-ui),
+# unquoted :9090 YAML scalar, and non-ASCII UTF-8 schema description (checked locally, packaged, and via remote helm pull).
+mkdir -p "$work/umbrella-nested/charts"
+cat > "$work/umbrella-nested/Chart.yaml" <<'YAML'
+apiVersion: v2
+name: umbrella-nested
+version: 0.1.0
+dependencies:
+  - name: busbar
+    alias: gateway
+    version: 0.4.0
+    repository: file://./charts/busbar
+  - name: busbar
+    alias: busbar-b
+    version: 0.4.0
+    repository: file://./charts/busbar
+  - name: metrics
+    version: 0.1.0
+    repository: file://./charts/metrics
+  - name: ui
+    version: 0.1.0
+    repository: file://./charts/ui
+YAML
+mkdir -p "$work/sub-pkg/gateway-helm" "$work/sub-pkg/busbar-ui" "$work/sub-pkg/metrics" "$work/sub-pkg/ui"
+printf 'apiVersion: v2\nname: gateway-helm\nversion: 1.2.0\n' > "$work/sub-pkg/gateway-helm/Chart.yaml"
+printf 'enabled: true\n' > "$work/sub-pkg/gateway-helm/values.yaml"
+tar -czf "$work/umbrella-nested/charts/gateway-helm-1.2.0.tgz" -C "$work/sub-pkg" gateway-helm
+printf 'apiVersion: v2\nname: busbar-ui\nversion: 1.0.0\n' > "$work/sub-pkg/busbar-ui/Chart.yaml"
+printf 'enabled: true\n' > "$work/sub-pkg/busbar-ui/values.yaml"
+tar -czf "$work/umbrella-nested/charts/busbar-ui-1.0.0.tgz" -C "$work/sub-pkg" busbar-ui
+printf 'apiVersion: v2\nname: metrics\nversion: 0.1.0\n' > "$work/sub-pkg/metrics/Chart.yaml"
+printf 'metricsAddr: :9090\n' > "$work/sub-pkg/metrics/values.yaml"
+tar -czf "$work/umbrella-nested/charts/metrics-0.1.0.tgz" -C "$work/sub-pkg" metrics
+printf 'apiVersion: v2\nname: ui\nversion: 0.1.0\n' > "$work/sub-pkg/ui/Chart.yaml"
+printf '{"type":"object","description":"caf\xc3\xa9 \xe2\x80\x94 test"}\n' > "$work/sub-pkg/ui/values.schema.json"
+tar -czf "$work/umbrella-nested/charts/ui-0.1.0.tgz" -C "$work/sub-pkg" ui
+cp "$work/current.tar.gz" "$work/umbrella-nested/charts/busbar-0.4.0.tgz"
+tar -czf "$work/umbrella-nested.tgz" -C "$work" umbrella-nested
+
+for nested_dest in "$work/umbrella-nested" "$work/umbrella-nested.tgz"; do
+  rm -f "$work/events" "$work/helm-args"
+  run_handoff upgrade "$nested_dest"
+  holder_id=$(cat "$work/helm-holder")
+  grep -Fxq "gateway.governance.handoffHolder=$holder_id" "$work/helm-args"
+  grep -Fxq "busbar-b.governance.handoffHolder=$holder_id" "$work/helm-args"
+done
+
+rm -f "$work/events" "$work/helm-args"
+PULL_CHART="$work/umbrella-nested.tgz" run_handoff upgrade oci://registry.example/umbrella-nested
+holder_id=$(cat "$work/helm-holder")
+grep -Fxq "gateway.governance.handoffHolder=$holder_id" "$work/helm-args"
+grep -Fxq "busbar-b.governance.handoffHolder=$holder_id" "$work/helm-args"
+
+rm -f "$work/events" "$work/helm-args"
+PULL_VALUES=$'common: &r\n  cpu: 1\nmybusbar:\n  resources: *r\n  governance:\n    handoffHolder: ""\n' run_handoff upgrade oci://registry.example/umbrella
 holder_id=$(cat "$work/helm-holder")
 grep -Fxq "mybusbar.governance.handoffHolder=$holder_id" "$work/helm-args"
 
-# 3. --name <chart-name> forwarding to preflight blocks matching resources and ignores sibling busbar aliases.
+# 3. --name <chart-name> and --chart-name <chart-name> forwarding to preflight.
 for op in upgrade rollback; do
   dest=$chart
   [[ $op != rollback ]] || dest=7
   rm -f "$work/events"
   status=0
   "$root/scripts/handoff-$op.sh" "${target[@]}" --name 'bad name!' "$namespace" "$release" "$dest" >/dev/null 2>&1 || status=$?
+  [[ $status == 2 && ! -e $work/events ]] || exit 1
+  status=0
+  "$root/scripts/handoff-$op.sh" "${target[@]}" --chart-name 'bad name!' "$namespace" "$release" "$dest" >/dev/null 2>&1 || status=$?
   [[ $status == 2 && ! -e $work/events ]] || exit 1
 
   cat > "$work/resources" <<'JSON'
@@ -416,7 +504,26 @@ JSON
   EXPECTED_OPERATION=$op "$root/scripts/handoff-$op.sh" "${target[@]}" --name custom "$namespace" "$release" "$dest" >/dev/null 2>&1 || status=$?
   [[ $status == 1 ]] || exit 1
   expect_events "create $op" preflight 'get lease' delete
+
+  cat > "$work/resources" <<'JSON'
+{"items":[{"apiVersion":"apps/v1","kind":"Deployment","metadata":{"name":"team-gateway","labels":{"helm.sh/chart":"gateway-0.4.0","app.kubernetes.io/name":"gateway"}}}]}
+JSON
+  rm -f "$work/events"
+  status=0
+  output=$(EXPECTED_OPERATION=$op "$root/scripts/handoff-$op.sh" "${target[@]}" --chart-name gateway "$namespace" "$release" "$dest" 2>&1) || status=$?
+  [[ $status == 1 && $output == *Deployment/team-gateway* ]] || exit 1
+  expect_events "create $op" preflight 'get lease' delete
 done
+
+# Unrecognized busbar.dev/chart without --name/--chart-name must fail closed on rollback/upgrade.
+cat > "$work/resources" <<'JSON'
+{"items":[{"apiVersion":"v1","kind":"Pod","metadata":{"name":"team-gateway-0","labels":{"busbar.dev/component":"workload","busbar.dev/chart":"gateway","helm.sh/chart":"gateway-0.4.0","app.kubernetes.io/name":"gateway"}}}]}
+JSON
+rm -f "$work/events"
+status=0
+output=$(EXPECTED_OPERATION=rollback "$root/scripts/handoff-rollback.sh" "${target[@]}" "$namespace" "$release" 7 2>&1) || status=$?
+[[ $status == 1 && $output == *Pod/team-gateway-0* ]] || exit 1
+expect_events 'create rollback' preflight 'get lease' delete
 
 cat > "$work/resources" <<'JSON'
 {"items":[{"apiVersion":"v1","kind":"Pod","metadata":{"name":"team-busbar-a-0","labels":{"busbar.dev/component":"workload","busbar.dev/chart":"busbar-a","helm.sh/chart":"busbar-0.4.0","app.kubernetes.io/name":"busbar-a"}}}]}
@@ -451,12 +558,15 @@ output=$(cat "$work/reconcile-out")
 rm -rf "$work/lease"
 
 # 5. Preflight catches outgoing unaliased pods with busbar.dev/chart=busbar even when --name is changed to a new nameOverride.
+mkdir -p "$work/lease"
+printf 'spec:\n  holderIdentity: test\n' > "$work/lease/manifest"
 cat > "$work/resources" <<'JSON'
 {"items":[{"apiVersion":"v1","kind":"Pod","metadata":{"name":"gw-0","labels":{"busbar.dev/component":"workload","busbar.dev/chart":"busbar","app.kubernetes.io/name":"gw"}}}]}
 JSON
 status=0
-"$root/scripts/handoff-preflight.sh" "${target[@]}" --name gateway "$namespace" "$release" >/dev/null 2>&1 || status=$?
-[[ $status == 1 ]] || { echo "preflight missed outgoing pod with busbar.dev/chart=busbar under new --name" >&2; exit 1; }
+output=$("$root/scripts/handoff-preflight.sh" "${target[@]}" --name gateway "$namespace" "$release" 2>&1) || status=$?
+[[ $status == 1 && $output == *Pod/gw-0* ]] || { echo "preflight missed outgoing pod with busbar.dev/chart=busbar under new --name: $output" >&2; exit 1; }
+rm -rf "$work/lease"
 printf '%s\n' '{"items":[]}' > "$work/resources"
 
 # 6. Signal arriving during kubectl create still runs at least one get_lease and cleans up an owned Lease.
