@@ -124,10 +124,10 @@ extraVolumeMounts: []
 
 # -- The busbar deploy config (config.yaml). Rendered into a ConfigMap and
 # mounted at /etc/busbar/config.yaml (env BUSBAR_CONFIG). The chart ALWAYS
-# manages `listen` (data plane), `admin_listen` (admin plane) and `tls`
-# (dataTLS), and also `admin_tls` when adminTLS.enabled=true, so do not set
-# them here: the render fails if you do. They are managed by the chart from
-# the listener wiring below.
+# manages `config_version`, `listen` (data plane), `admin_listen` (admin plane)
+# and `tls` (dataTLS), and also `admin_tls` when adminTLS.enabled=true, so do not
+# set them here: the render fails if you do. `config_version` is stamped by the
+# chart and the listeners are managed from the wiring below.
 #
 # REQUIRED. There is no meaningful zero-config busbar: the gateway is a proxy
 # in front of upstream LLM providers, and busbar refuses to boot without

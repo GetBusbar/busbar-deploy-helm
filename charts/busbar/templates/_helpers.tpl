@@ -216,7 +216,11 @@ config the user actually needs instead of shipping a CrashLoopBackOff.
 {{- if .Values.adminTLS.enabled -}}{{- $managed = append $managed "admin_tls" -}}{{- end -}}
 {{- range $key := $managed -}}
 {{- if hasKey $userCfg $key -}}
+{{- if eq $key "config_version" -}}
+{{- fail "config.config_version is chart-managed; the chart stamps it, so remove this key from inline config" -}}
+{{- else -}}
 {{- fail (printf "config.%s is chart-managed; configure service/adminTLS/dataTLS values instead" $key) -}}
+{{- end -}}
 {{- end -}}
 {{- end -}}
 {{- if not .Values.config -}}

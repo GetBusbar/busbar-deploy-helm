@@ -296,3 +296,52 @@ tests:
     asserts:
       - failedTemplate:
           errorPattern: ingress\.enabled=true requires ingress\.tls
+  - it: rejects ingress with partial tls host coverage when plaintext is not accepted
+    template: ingress.yaml
+    set:
+      dataTLS.acceptPlaintext: false
+      dataTLS.enabled: true
+      dataTLS.existingSecret: data-tls
+      ingress.enabled: true
+      ingress.hosts:
+        - host: a.example.com
+          paths:
+            - path: /
+        - host: b.example.com
+          paths:
+            - path: /
+      ingress.tls:
+        - secretName: a-tls
+          hosts:
+            - a.example.com
+    asserts:
+      - failedTemplate:
+          errorPattern: ingress host "b\.example\.com" is not covered by ingress\.tls
+  - it: renders spec.tls when wildcard and exact tls hosts cover all ingress hosts
+    template: ingress.yaml
+    set:
+      dataTLS.acceptPlaintext: false
+      dataTLS.enabled: true
+      dataTLS.existingSecret: data-tls
+      ingress.enabled: true
+      ingress.hosts:
+        - host: gw.example.com
+          paths:
+            - path: /
+        - host: api.sub.example.com
+          paths:
+            - path: /
+      ingress.tls:
+        - secretName: wild-tls
+          hosts:
+            - "*.example.com"
+        - secretName: api-tls
+          hosts:
+            - api.sub.example.com
+    asserts:
+      - equal:
+          path: spec.tls[0].secretName
+          value: wild-tls
+      - equal:
+          path: spec.tls[1].hosts[0]
+          value: api.sub.example.com

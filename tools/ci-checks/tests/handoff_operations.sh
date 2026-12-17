@@ -344,4 +344,52 @@ for revision in 0 abc --flag; do
 done
 namespace=invalid.namespace expect_invalid rollback 7
 release=team..prod expect_invalid rollback 7
+
+# 1. Crafted archive member starting with '-' must be rejected before Lease creation or preflight.
+rm -f "$work/events"
+mkdir -p "$work/evil-dir"
+printf '%s\n' '{}' > "$work/evil-dir/values.schema.json"
+tar -czf "$work/crafted.tgz" -C "$work/evil-dir" -- --checkpoint=1 values.schema.json 2>/dev/null || {
+  # On bsdtar where --checkpoint=1 doesn't exist as a file, create the literal file starting with '-'
+  printf '%s\n' '{}' > "$work/evil-dir/-crafted"
+  (cd "$work/evil-dir" && mkdir -p -- -evil && cp values.schema.json ./-evil/values.schema.json && tar -czf "$work/crafted.tgz" -- -evil/values.schema.json)
+}
+status=0
+run_handoff upgrade "$work/crafted.tgz" >/dev/null 2>&1 || status=$?
+[[ $status != 0 && ! -e $work/events ]]
+
+# 2. Umbrella chart subchart alias prefix detection (both schema-based and helm-show-values-based).
+rm -f "$work/events" "$work/helm-args"
+mkdir -p "$work/umbrella"
+printf '%s\n' '{"properties":{"mybusbar":{"properties":{"governance":{"properties":{"handoffHolder":{"type":"string"}}}}}}}' > "$work/umbrella/values.schema.json"
+run_handoff upgrade "$work/umbrella"
+holder_id=$(cat "$work/helm-holder")
+grep -Fxq "mybusbar.governance.handoffHolder=$holder_id" "$work/helm-args"
+
+rm -f "$work/events" "$work/helm-args"
+SHOW_VALUES=$'mybusbar:\n  governance:\n    handoffHolder: ""\n' run_handoff upgrade oci://registry.example/umbrella
+holder_id=$(cat "$work/helm-holder")
+grep -Fxq "mybusbar.governance.handoffHolder=$holder_id" "$work/helm-args"
+
+# 3. --name <chart-name> forwarding to preflight blocks resources labelled only with app.kubernetes.io/name=<chart-name>,
+#    and invalid --name exits 2 before acquiring a Lease.
+for op in upgrade rollback; do
+  dest=$chart
+  [[ $op != rollback ]] || dest=7
+  rm -f "$work/events"
+  status=0
+  "$root/scripts/handoff-$op.sh" "${target[@]}" --name 'bad name!' "$namespace" "$release" "$dest" >/dev/null 2>&1 || status=$?
+  [[ $status == 2 && ! -e $work/events ]]
+
+  cat > "$work/resources" <<'JSON'
+{"items":[{"apiVersion":"v1","kind":"Pod","metadata":{"name":"custom-0","labels":{"app.kubernetes.io/name":"custom"}}}]}
+JSON
+  rm -f "$work/events"
+  status=0
+  EXPECTED_OPERATION=$op "$root/scripts/handoff-$op.sh" "${target[@]}" --name custom "$namespace" "$release" "$dest" >/dev/null 2>&1 || status=$?
+  [[ $status == 1 ]]
+  expect_events "create $op" preflight 'get lease' delete
+done
+printf '%s\n' '{"items":[]}' > "$work/resources"
+
 echo "Handoff operation tests passed"

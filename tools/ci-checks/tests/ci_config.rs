@@ -297,7 +297,7 @@ fn real_install_proof_remains() {
 #[test]
 fn protected_chart_publish_runs_the_publisher() {
     let body = job_body(&ci_text(), "chart-publish");
-    let command = "- sh scripts/ci/publish_chart.sh";
+    let command = "- /bin/sh scripts/ci/publish_chart.sh";
     assert!(body.lines().any(|line| line.trim() == command));
 }
 
@@ -392,8 +392,12 @@ exit 0
             );
         }
         assert!(
-            calls.contains("helm test t-default --timeout 3m --logs"),
+            calls.contains("helm test t-default --timeout 3m"),
             "{calls}"
+        );
+        assert!(
+            !calls.contains("--logs"),
+            "helm test must not pass --logs: {calls}"
         );
         if fail_helm == "yes" {
             assert!(!calls.contains("helm uninstall"), "{calls}");
@@ -604,4 +608,72 @@ fn workflow_runs_only_when_expected() {
             "workflow:rules guard for {label} must be followed immediately by `when: never`, got {next:?}"
         );
     }
+}
+
+#[test]
+fn publish_and_mirror_use_absolute_bin_sh_and_cleanup_uses_volumes() {
+    let text = ci_text();
+    assert!(
+        text.contains("- /bin/sh scripts/ci/publish_chart.sh"),
+        "chart-publish must invoke /bin/sh scripts/ci/publish_chart.sh"
+    );
+    assert!(
+        text.contains("- /bin/sh scripts/ci/mirror.sh"),
+        "mirror must invoke /bin/sh scripts/ci/mirror.sh"
+    );
+    assert!(
+        text.contains("docker rm -f -v"),
+        "chart-install after_script cleanup must pass -v to docker rm"
+    );
+    let install = repo_file("scripts/ci/chart_install.sh");
+    assert!(
+        !install.contains("--logs"),
+        "chart_install.sh must not pass --logs to helm test"
+    );
+}
+
+#[test]
+fn fetch_verified_enforces_checksum_on_local_fixture() {
+    let tools = repo_file("scripts/ci/tools.sh");
+    let helper_lines: String = tools
+        .lines()
+        .skip_while(|l| !l.starts_with("ci_sys_path="))
+        .take_while(|l| !l.starts_with("fetch_verified \"https://"))
+        .collect::<Vec<_>>()
+        .join("\n");
+    assert!(
+        helper_lines.contains("fetch_verified()"),
+        "failed to locate fetch_verified in tools.sh"
+    );
+
+    let tmp = std::env::temp_dir().join(format!("helm-fetch-verified-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&tmp);
+    fs::create_dir_all(&tmp).unwrap();
+    let fixture = tmp.join("payload.bin");
+    fs::write(&fixture, b"verified-payload\n").unwrap();
+    let dest_ok = tmp.join("out.ok");
+    let dest_bad = tmp.join("out.bad");
+
+    let script = format!(
+        "set -eu\n{helper_lines}\n\
+         url=\"file://{fix}\"\n\
+         if command -v sha256sum >/dev/null 2>&1; then real=$(sha256sum \"{fix}\" | cut -d' ' -f1); else real=$(shasum -a 256 \"{fix}\" | cut -d' ' -f1); fi\n\
+         fetch_verified \"$url\" \"$real\" \"{dok}\"\n\
+         if fetch_verified \"$url\" \"0000000000000000000000000000000000000000000000000000000000000000\" \"{dbad}\" 2>/dev/null; then exit 1; fi\n",
+        fix = fixture.display(),
+        dok = dest_ok.display(),
+        dbad = dest_bad.display(),
+    );
+    let out = std::process::Command::new("/bin/sh")
+        .arg("-c")
+        .arg(&script)
+        .output()
+        .unwrap();
+    let _ = fs::remove_dir_all(&tmp);
+    assert!(
+        out.status.success(),
+        "stdout={} stderr={}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
 }

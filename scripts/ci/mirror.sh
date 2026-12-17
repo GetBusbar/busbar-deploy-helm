@@ -30,10 +30,13 @@ url="$CI_API_V4_URL/projects/29/packages/generic/busbar-release-tools/$REV/$bin"
 
 MAX_BYTES=104857600
 echo "mirror: fetching $bin @ $REV"
-(curl -fsS -m 300 --proto =https --max-filesize "$MAX_BYTES" \
+if ! curl --disable -fsS -m 300 --proto =https --max-filesize "$MAX_BYTES" \
   --retry 3 --retry-all-errors --retry-delay 2 --retry-max-time 600 \
-  -H @"$hdr" "$url" && : > "$work/download.ok") | head -c "$((MAX_BYTES + 1))" > "$work/$bin"
-if ! bytes=$(wc -c < "$work/$bin") || ! [ "$bytes" -le "$MAX_BYTES" ] || [ ! -f "$work/download.ok" ]; then
+  -H @"$hdr" -o "$work/$bin" "$url"; then
+  echo "mirror: download failed or exceeded $MAX_BYTES bytes" >&2
+  exit 1
+fi
+if ! bytes=$(wc -c < "$work/$bin") || ! [ "$bytes" -le "$MAX_BYTES" ]; then
   echo "mirror: download failed or exceeded $MAX_BYTES bytes" >&2
   exit 1
 fi
