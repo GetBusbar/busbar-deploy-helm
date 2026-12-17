@@ -17,6 +17,9 @@ when governance.enabled, so the Deployment never carries it.
 {{- if not (kindIs "invalid" .Values.preStopSleepSeconds) -}}
 {{- $preStop = int .Values.preStopSleepSeconds -}}
 {{- end -}}
+{{- if and (gt $grace 0) (ge $preStop $grace) -}}
+{{- fail (printf "preStopSleepSeconds (%d) must be less than terminationGracePeriodSeconds (%d) so in-flight streams can drain before SIGKILL" $preStop $grace) -}}
+{{- end -}}
 {{- $tmpVolume := .Values.tmpVolume | default dict -}}
 metadata:
   labels:
@@ -201,6 +204,10 @@ spec:
   {{- end }}
   {{- with .Values.affinity }}
   affinity:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+  {{- with .Values.topologySpreadConstraints }}
+  topologySpreadConstraints:
     {{- toYaml . | nindent 4 }}
   {{- end }}
 {{- end }}

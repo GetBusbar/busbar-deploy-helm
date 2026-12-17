@@ -295,6 +295,8 @@ VALUES
   printf 'tampered' > "$tmp/gh/busbar-0.2.10.tgz"
   out=$(publish); rc=$?
   t "e2e refuses a backfill digest mismatch" sh -c "[ $rc -ne 0 ] && printf '%s' '$out' | grep -Fq 'digest'"
+  t "e2e makes no upload requests on backfill mismatch" lacks "$tmp/store/.requests" "PUT "
+  t "e2e leaves the chart archive absent on backfill mismatch" test ! -e "$tmp/store/busbar-$version.tgz"
   t "e2e uploads nothing after a mismatch" test ! -e "$tmp/store/index.yaml"
 
   # A first-publish retry must verify archives already in the bucket.

@@ -328,10 +328,9 @@ fn bump(target: &Path, candidate: &str) {
     }
     let (out, image_rewrites) = rewrite_images(&out, candidate);
     if image_rewrites != 1 {
-        eprintln!(
-            "warning: artifacthub.io/images busbar image not found in {path}; \
-             it still names the previous image"
-        );
+        fail(&format!(
+            "expected exactly 1 artifacthub.io/images busbar image rewrite in {path}, got {image_rewrites}"
+        ));
     }
 
     let mut tmp_name = target.as_os_str().to_os_string();
