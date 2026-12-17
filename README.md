@@ -176,7 +176,7 @@ Starting with `chart-v0.4.0` (Busbar `1.6.0`), the chart repository is `https://
 
 Until the first `chart-v0.4.0` publish populates `https://getbusbar.com/helm`, the GitHub Pages repository `https://getbusbar.github.io/busbar-deploy-helm` directly serves [`docs/index.yaml`](docs/index.yaml) (HTTP 200) for historical chart versions up to `0.2.10` (Busbar `1.5.5`); it is not used for `0.4.0+` releases.
 
-Chart releases are final-only (no release-candidate chart versions). Published `.tgz` chart archives are integrity-checked via SHA-256 digests in `index.yaml` and are not currently Helm provenance-signed (`.prov`). Container images referenced by the chart are cosign-verified by `scripts/ci/verify-image.sh` before publication. To report a vulnerability, see [SECURITY.md](SECURITY.md).
+Chart releases are final-only (no release-candidate chart versions). Published `.tgz` chart archives are integrity-checked via SHA-256 digests in `index.yaml` and are not currently Helm provenance-signed (`.prov`). Container images referenced by the chart are checked for multi-arch pullability and manifest/layer digest consistency by `scripts/ci/verify-image.sh` before publication (signature verification is not performed by this script; enforce admission-time signature policy in your cluster if required). To report a vulnerability, see [SECURITY.md](SECURITY.md).
 
 ## License
 

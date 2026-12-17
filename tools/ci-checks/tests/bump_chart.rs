@@ -151,23 +151,19 @@ fn lower_or_equal_candidate_is_a_noop() {
     }
 }
 
-#[cfg(target_os = "linux")]
 #[test]
 fn no_op_succeeds_when_stdout_cannot_be_written() {
-    let dir = std::env::temp_dir().join(format!("bump-chart-full-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("bump-chart-epipe-{}", std::process::id()));
     fs::create_dir_all(&dir).expect("create temp dir");
     let path = dir.join("Chart.yaml");
     let before = "version: 0.3.0\nappVersion: \"1.6.0\"\n";
     fs::write(&path, before).expect("write Chart.yaml");
+    let (reader, writer) = std::io::pipe().expect("create stdout pipe");
+    drop(reader);
     let out = Command::new(env!("CARGO_BIN_EXE_bump-chart"))
         .arg(&path)
         .arg("1.6.0")
-        .stdout(
-            fs::OpenOptions::new()
-                .write(true)
-                .open("/dev/full")
-                .expect("open /dev/full"),
-        )
+        .stdout(std::process::Stdio::from(writer))
         .output()
         .expect("spawn bump-chart");
     let after = fs::read_to_string(&path).expect("read Chart.yaml");

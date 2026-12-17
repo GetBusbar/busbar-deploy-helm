@@ -38,7 +38,20 @@ tests:
           pattern: 'reason: operator wrote this'
       - notMatchRegex:
           path: data["config.yaml"]
-          pattern: 'chart default|TLS ends at'
+          pattern: 'reason: "chart: operator accepted plaintext'
+  - it: acceptPlaintext=true does not render a duplicate acceptance when user config already supplies one
+    set:
+      dataTLS.acceptPlaintext: true
+      config.listen_insecure_transport:
+        accept: [plaintext]
+        reason: operator wrote this
+    asserts:
+      - matchRegex:
+          path: data["config.yaml"]
+          pattern: 'reason: operator wrote this'
+      - notMatchRegex:
+          path: data["config.yaml"]
+          pattern: 'reason: "chart: operator accepted plaintext'
   - it: records plaintext acceptance without claiming that the Service terminates TLS
     set:
       dataTLS.acceptPlaintext: true

@@ -397,9 +397,9 @@ networkPolicy:
 | `terminationGracePeriodSeconds` | Pod graceful termination period in seconds for draining in-flight streams | `60` |
 | `preStopSleepSeconds` | PreStop native sleep duration in seconds on Kubernetes >= 1.30 (must be `< terminationGracePeriodSeconds`) | `5` |
 | `tmpVolume.sizeLimit` | Size limit on the writable `/tmp` `emptyDir` volume | `256Mi` |
-| `startupProbe.periodSeconds` | Startup probe check interval in seconds | `5` |
+| `startupProbe.periodSeconds` | Startup probe check interval in seconds | `10` |
 | `startupProbe.timeoutSeconds` | Startup probe request timeout in seconds | `1` |
-| `startupProbe.conditionalRecordsPlanes` | Number of planes using conditional record loading (expands startup budget) | `0` |
+| `startupProbe.conditionalRecordsPlanes` | Number of planes using conditional record loading (expands startup budget; default 7 gives a 935 s startup budget) | `7` |
 | `startupProbe.extraBudgetSeconds` | Additional startup probe budget in seconds | `0` |
 | `nodeSelector` | Node selector | `{}` |
 | `tolerations` | Tolerations | `[]` |
