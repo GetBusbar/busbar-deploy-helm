@@ -24,6 +24,7 @@ when governance.enabled, so the Deployment never carries it.
 metadata:
   labels:
     busbar.dev/component: workload
+    busbar.dev/chart: {{ .Chart.Name | quote }}
     {{- include "busbar.selectorLabels" . | nindent 4 }}
   annotations:
     {{- if .Values.reloadOnConfigChange }}

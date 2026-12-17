@@ -157,7 +157,7 @@ for destination in "$work/legacy" "$work/legacy.tgz" "$work/current.tar.gz"; do
   rm -f "$work/events"
   SHOW_ERROR=1 run_handoff upgrade "$destination"
   expect_events 'create upgrade' preflight 'helm upgrade' 'get lease' delete
-  [[ ! -e $work/lease && ! -e $work/show-args ]]
+  [[ ! -e $work/lease && ! -e $work/show-args ]] || exit 1
   if [[ $destination == "$work/current.tar.gz" ]]; then
     grep -Fxq "governance.handoffHolder=$(cat "$work/helm-holder")" "$work/helm-args"
   elif grep -Fq governance.handoffHolder "$work/helm-args"; then
@@ -188,7 +188,7 @@ fi
 rm -f "$work/events"
 status=0
 output=$(SHOW_ERROR=1 run_handoff upgrade repo/missing 2>&1) || status=$?
-[[ $status == 1 && $output == *'could not inspect'* && ! -e $work/events && ! -e $work/lease ]]
+[[ $status == 1 && $output == *'could not inspect'* && ! -e $work/events && ! -e $work/lease ]] || exit 1
 
 for operation in rollback upgrade; do
   destination=$chart
@@ -208,12 +208,12 @@ for operation in rollback upgrade; do
       run_handoff "$operation" "$destination" "${extra_args[@]}"
     fi
     expect_events "create $operation" preflight "helm $operation" 'get lease' delete
-    [[ ! -e $work/lease ]]
+    [[ ! -e $work/lease ]] || exit 1
     printf '%s\n' "$operation" "$release" "$destination" --namespace "$namespace" \
       "${target[@]}" "${extra_args[@]}" > "$work/expected"
     if [[ $operation == upgrade ]]; then
       read -r holder_id < "$work/helm-holder"
-      [[ $holder_id == upgrade-* ]]
+      [[ $holder_id == upgrade-* ]] || exit 1
       printf '%s\n' --set-literal "governance.handoffHolder=$holder_id" \
         --set-string "governance.handoffHolder=$holder_id" >> "$work/expected"
     fi
@@ -226,20 +226,20 @@ for operation in rollback upgrade; do
     status=0
     output=$(DENIED_VERB=$verb run_handoff "$operation" "$destination" 2>&1) || status=$?
     [[ $status == 1 && $output == *"grant '$verb' on leases.coordination.k8s.io in namespace '$namespace'"* &&
-       ! -e $work/events && ! -e $work/lease ]]
+       ! -e $work/events && ! -e $work/lease ]] || exit 1
   done
   rm -f "$work/events" "$work/helm-args"
   printf '%s\n' '{"items":[{"kind":"Pod","metadata":{"name":"terminating","labels":{"app.kubernetes.io/name":"busbar"}}}]}' > "$work/resources"
   status=0
   output=$(run_handoff "$operation" "$destination" 2>&1) || status=$?
-  [[ $status == 1 && $output == *Pod/terminating* && ! -e $work/helm-args && ! -e $work/lease ]]
+  [[ $status == 1 && $output == *Pod/terminating* && ! -e $work/helm-args && ! -e $work/lease ]] || exit 1
   expect_events "create $operation" preflight 'get lease' delete
   printf '%s\n' '{"items":[]}' > "$work/resources"
 
   rm -f "$work/events"
   status=0
   HELM_STATUS=19 run_handoff "$operation" "$destination" || status=$?
-  [[ $status == 19 && ! -e $work/lease ]]
+  [[ $status == 19 && ! -e $work/lease ]] || exit 1
   expect_events "create $operation" preflight "helm $operation" 'get lease' delete
 
   rm -f "$work/events"
@@ -247,7 +247,7 @@ for operation in rollback upgrade; do
   output=$(HELM_STATUS=19 DELETE_ERROR=1 run_handoff "$operation" "$destination" 2>&1) || status=$?
   holder_id=$(sed -n 's/^  holderIdentity: "\(.*\)"$/\1/p' "$work/lease/manifest")
   [[ $status == 19 && -n $holder_id &&
-     $output == *"could not delete Lease 'handoff-team.prod'"*"holder '$holder_id'"* ]]
+     $output == *"could not delete Lease 'handoff-team.prod'"*"holder '$holder_id'"* ]] || exit 1
   expect_events "create $operation" preflight "helm $operation" 'get lease' delete
   rm -r "$work/lease"
 
@@ -256,7 +256,7 @@ for operation in rollback upgrade; do
   output=$(CREATE_RESPONSE_LOST=1 GET_ERROR_ONCE=1 HANDOFF_RECONCILE_INTERVAL=0 \
     run_handoff "$operation" "$destination" 2>&1) || status=$?
   [[ $status == 1 && $output == *'Lease create response lost'*'Lease GET failed temporarily'*'releasing the confirmed Lease'* &&
-     ! -e $work/lease ]]
+     ! -e $work/lease ]] || exit 1
   expect_events "create $operation" 'get lease' 'get lease' delete
 
   rm -f "$work/events"
@@ -265,7 +265,7 @@ for operation in rollback upgrade; do
     run_handoff "$operation" "$destination" 2>&1) || status=$?
   holder_id=$(sed -n 's/^  holderIdentity: "\(.*\)"$/\1/p' "$work/lease/manifest")
   [[ $status == 1 && -n $holder_id &&
-     $output == *"could not confirm ownership of Lease '$namespace/handoff-team.prod' after 3 attempts"*"'$holder_id'"* ]]
+     $output == *"could not confirm ownership of Lease '$namespace/handoff-team.prod' after 3 attempts"*"'$holder_id'"* ]] || exit 1
   expect_events "create $operation" 'get lease' 'get lease' 'get lease'
   rm -r "$work/lease"
 
@@ -276,12 +276,12 @@ for operation in rollback upgrade; do
       "${target[@]}" "$namespace" "$release" "$destination" 2>&1) || status=$?
     holder_id=$(cat "$work/helm-holder")
     [[ $status == 1 && -s $work/lease/manifest &&
-       $output == *"Lease 'handoff-team.prod' in namespace '$namespace'"*"context 'target-cluster', holder '$holder_id'"*'Check the Lease manually'* ]]
+       $output == *"Lease 'handoff-team.prod' in namespace '$namespace'"*"context 'target-cluster', holder '$holder_id'"*'Check the Lease manually'* ]] || exit 1
     if [[ $failure == GET_ERROR || $failure == REPLACE_HOLDER ]]; then
-      [[ $output == *'could not confirm ownership'* ]]
+      [[ $output == *'could not confirm ownership'* ]] || exit 1
       expect_events "create $operation" preflight "helm $operation" 'get lease'
     else
-      [[ $output == *'could not delete'* ]]
+      [[ $output == *'could not delete'* ]] || exit 1
       expect_events "create $operation" preflight "helm $operation" 'get lease' delete
     fi
     if [[ $failure == REPLACE_* ]]; then
@@ -300,27 +300,27 @@ for (( i=0; i<3000; i++ )); do
   [[ ! -f $work/helm-started ]] || break
   sleep 0.02
 done
-[[ -f $work/helm-started ]]
+[[ -f $work/helm-started ]] || exit 1
 cp "$work/lease/manifest" "$work/first-lease"
 status=0
 output=$(run_handoff upgrade "$chart" 2>&1) || status=$?
 holder_id=$(sed -n 's/^  holderIdentity: "\(.*\)"$/\1/p' "$work/rejected-lease")
 [[ $status == 1 && -n $holder_id && $output == *AlreadyExists* &&
-   $output == *'could not acquire Lease'*"holder '$holder_id'"* ]]
+   $output == *'could not acquire Lease'*"holder '$holder_id'"* ]] || exit 1
 expect_events 'create rollback' preflight 'helm rollback' 'create upgrade' 'get lease'
 cmp "$work/first-lease" "$work/lease/manifest"
 kill -TERM "$first"
 touch "$work/helm-continue"
 status=0
 wait "$first" || status=$?
-[[ $status == 143 && ! -e $work/lease ]]
+[[ $status == 143 && ! -e $work/lease ]] || exit 1
 expect_events 'create rollback' preflight 'helm rollback' 'create upgrade' 'get lease' 'get lease' delete
 
 rm -f "$work/events"
 expect_invalid() {
   local status=0
   run_handoff "$@" >/dev/null 2>&1 || status=$?
-  [[ $status == 2 && ! -e $work/events ]]
+  [[ $status == 2 && ! -e $work/events ]] || exit 1
 }
 for operation in rollback upgrade; do
   destination=$chart
@@ -334,10 +334,10 @@ done
 rm -f "$work/events" "$work/helm-args"
 run_handoff upgrade "$chart" --wait --
 holder_id=$(cat "$work/helm-holder")
-[[ -n $holder_id && ! -e $work/lease ]]
+[[ -n $holder_id && ! -e $work/lease ]] || exit 1
 expected_terminator=$'--wait\n--set-literal\ngovernance.handoffHolder='"$holder_id"$'\n--set-string\ngovernance.handoffHolder='"$holder_id"$'\n--'
 actual_tail=$(tail -n 6 "$work/helm-args")
-[[ $actual_tail == "$expected_terminator" ]]
+[[ $actual_tail == "$expected_terminator" ]] || exit 1
 rm -f "$work/events" "$work/helm-args"
 for revision in 0 abc --flag; do
   expect_invalid rollback "$revision"
@@ -356,9 +356,9 @@ tar -czf "$work/crafted.tgz" -C "$work/evil-dir" -- --checkpoint=1 values.schema
 }
 status=0
 run_handoff upgrade "$work/crafted.tgz" >/dev/null 2>&1 || status=$?
-[[ $status != 0 && ! -e $work/events ]]
+[[ $status != 0 && ! -e $work/events ]] || exit 1
 
-# 2. Umbrella chart subchart alias prefix detection (both schema-based and helm-show-values-based).
+# 2. Umbrella chart subchart alias prefix detection (schema, bundled dependencies, anchors, multi-alias).
 rm -f "$work/events" "$work/helm-args"
 mkdir -p "$work/umbrella"
 printf '%s\n' '{"properties":{"mybusbar":{"properties":{"governance":{"properties":{"handoffHolder":{"type":"string"}}}}}}}' > "$work/umbrella/values.schema.json"
@@ -367,19 +367,40 @@ holder_id=$(cat "$work/helm-holder")
 grep -Fxq "mybusbar.governance.handoffHolder=$holder_id" "$work/helm-args"
 
 rm -f "$work/events" "$work/helm-args"
-SHOW_VALUES=$'mybusbar:\n  governance:\n    handoffHolder: ""\n' run_handoff upgrade oci://registry.example/umbrella
+mkdir -p "$work/umbrella-deps/charts/busbar"
+cat > "$work/umbrella-deps/Chart.yaml" <<'YAML'
+apiVersion: v2
+name: umbrella-deps
+version: 0.1.0
+dependencies:
+  - name: busbar
+    alias: busbar-a
+    version: 0.4.0
+    repository: file://./charts/busbar
+  - name: busbar
+    alias: busbar-b
+    version: 0.4.0
+    repository: file://./charts/busbar
+YAML
+cp "$chart/values.schema.json" "$work/umbrella-deps/charts/busbar/values.schema.json"
+run_handoff upgrade "$work/umbrella-deps"
+holder_id=$(cat "$work/helm-holder")
+grep -Fxq "busbar-a.governance.handoffHolder=$holder_id" "$work/helm-args"
+grep -Fxq "busbar-b.governance.handoffHolder=$holder_id" "$work/helm-args"
+
+rm -f "$work/events" "$work/helm-args"
+SHOW_VALUES=$'common: &r\n  cpu: 1\nmybusbar:\n  resources: *r\n  governance:\n    handoffHolder: ""\n' run_handoff upgrade oci://registry.example/umbrella
 holder_id=$(cat "$work/helm-holder")
 grep -Fxq "mybusbar.governance.handoffHolder=$holder_id" "$work/helm-args"
 
-# 3. --name <chart-name> forwarding to preflight blocks resources labelled only with app.kubernetes.io/name=<chart-name>,
-#    and invalid --name exits 2 before acquiring a Lease.
+# 3. --name <chart-name> forwarding to preflight blocks matching resources and ignores sibling busbar aliases.
 for op in upgrade rollback; do
   dest=$chart
   [[ $op != rollback ]] || dest=7
   rm -f "$work/events"
   status=0
   "$root/scripts/handoff-$op.sh" "${target[@]}" --name 'bad name!' "$namespace" "$release" "$dest" >/dev/null 2>&1 || status=$?
-  [[ $status == 2 && ! -e $work/events ]]
+  [[ $status == 2 && ! -e $work/events ]] || exit 1
 
   cat > "$work/resources" <<'JSON'
 {"items":[{"apiVersion":"v1","kind":"Pod","metadata":{"name":"custom-0","labels":{"app.kubernetes.io/name":"custom"}}}]}
@@ -387,9 +408,34 @@ JSON
   rm -f "$work/events"
   status=0
   EXPECTED_OPERATION=$op "$root/scripts/handoff-$op.sh" "${target[@]}" --name custom "$namespace" "$release" "$dest" >/dev/null 2>&1 || status=$?
-  [[ $status == 1 ]]
+  [[ $status == 1 ]] || exit 1
   expect_events "create $op" preflight 'get lease' delete
 done
+
+cat > "$work/resources" <<'JSON'
+{"items":[{"apiVersion":"v1","kind":"Pod","metadata":{"name":"team-busbar-a-0","labels":{"busbar.dev/component":"workload","busbar.dev/chart":"busbar-a","helm.sh/chart":"busbar-0.4.0","app.kubernetes.io/name":"busbar-a"}}}]}
+JSON
+rm -f "$work/events"
+EXPECTED_OPERATION=upgrade "$root/scripts/handoff-upgrade.sh" "${target[@]}" --name busbar-b "$namespace" "$release" "$chart"
+expect_events 'create upgrade' preflight 'helm upgrade' 'get lease' delete
 printf '%s\n' '{"items":[]}' > "$work/resources"
+
+# 4. Ctrl-C during reconcile sleep still prints Lease ownership guidance and exits with signal status.
+rm -f "$work/events" "$work/reconcile-out"
+CREATE_RESPONSE_LOST=1 GET_ERROR=1 HANDOFF_RECONCILE_ATTEMPTS=4 HANDOFF_RECONCILE_INTERVAL=5 \
+  EXPECTED_OPERATION=upgrade python3 -c 'import os, signal, sys; signal.signal(signal.SIGINT, signal.SIG_DFL); os.execvp(sys.argv[1], sys.argv[1:])' \
+  "$root/scripts/handoff-upgrade.sh" "${target[@]}" "$namespace" "$release" "$chart" >"$work/reconcile-out" 2>&1 &
+rec_pid=$!
+for (( i=0; i<200; i++ )); do
+  [[ -s $work/events ]] && grep -Fq 'get lease' "$work/events" && break
+  sleep 0.02
+done
+sleep 0.1
+kill -INT "$rec_pid"
+status=0
+wait "$rec_pid" || status=$?
+output=$(cat "$work/reconcile-out")
+[[ $status == 130 && $output == *'could not confirm ownership of Lease'* ]] || exit 1
+rm -rf "$work/lease"
 
 echo "Handoff operation tests passed"

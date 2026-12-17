@@ -15,13 +15,18 @@
 {{- $host := $rule.host -}}
 {{- $covered := false -}}
 {{- range $tls := $.Values.ingress.tls -}}
-{{- range $tlsHost := ($tls.hosts | default list) -}}
+{{- $tlsHosts := $tls.hosts | default list -}}
+{{- if empty $tlsHosts -}}
+{{- $covered = true -}}
+{{- else -}}
+{{- range $tlsHost := $tlsHosts -}}
 {{- if eq $tlsHost $host -}}
 {{- $covered = true -}}
 {{- else if hasPrefix "*." $tlsHost -}}
 {{- $suffix := trimPrefix "*" $tlsHost -}}
 {{- if and (hasSuffix $suffix $host) (not (contains "." (trimSuffix $suffix $host))) -}}
 {{- $covered = true -}}
+{{- end -}}
 {{- end -}}
 {{- end -}}
 {{- end -}}

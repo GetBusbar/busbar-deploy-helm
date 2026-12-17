@@ -155,3 +155,17 @@ tests:
     asserts:
       - failedTemplate:
           errorPattern: digest
+  - it: refuses unquoted numeric secret values without leaking the value
+    template: secret.yaml
+    set:
+      secrets.data.PIN: 123456789012
+    asserts:
+      - failedTemplate:
+          errorPattern: '^secrets\.data\.PIN must be quoted as a string \(unquoted numeric values render in scientific notation\)$'
+  - it: accepts parent-chart dependency condition enabled key in values.schema.json
+    template: deployment.yaml
+    set:
+      enabled: true
+    asserts:
+      - hasDocuments:
+          count: 1

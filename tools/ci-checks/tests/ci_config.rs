@@ -665,6 +665,8 @@ fn fetch_verified_enforces_checksum_on_local_fixture() {
         dbad = dest_bad.display(),
     );
     let out = std::process::Command::new("/bin/sh")
+        .env("CI_JOB_ID", "fixture")
+        .env("TMPDIR", &tmp)
         .arg("-c")
         .arg(&script)
         .output()
