@@ -27,8 +27,13 @@ tests:
       - equal:
           path: spec.ingress[0].ports[0].port
           value: 8081
+      # The data plane stays open to all sources alongside the admin allow-list.
       - equal:
-          path: spec.ingress[1].ports[0].port
-          value: 8080
-      - notExists:
-          path: spec.ingress[1].from
+          path: spec.ingress[1]
+          value:
+            ports:
+              - protocol: TCP
+                port: 8080
+      - lengthEqual:
+          path: spec.ingress
+          count: 2

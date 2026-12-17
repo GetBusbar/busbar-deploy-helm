@@ -518,8 +518,9 @@ fn downloaded_tools_are_arm64_builds() {
     }
 }
 
-/// A branch with an open MR gets the MR pipeline only; dev, a branch without one, tag, web and API pipelines keep
-/// running. chart-tests carries rules so it runs in the MR pipeline too.
+/// A branch with an open MR gets the MR pipeline only; dev and qa pushes (which the GitHub mirror keys on) run even
+/// while a promotion MR from them is open, and a branch without an MR, tag, web and API pipelines keep running.
+/// chart-tests carries rules so it runs in the MR pipeline too.
 #[test]
 fn workflow_runs_mr_pipelines_without_branch_duplicates() {
     let text = ci_text();
@@ -527,7 +528,11 @@ fn workflow_runs_mr_pipelines_without_branch_duplicates() {
         text.contains(
             "    - if: '$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH'\n    - if: '$CI_OPEN_MERGE_REQUESTS && $CI_PIPELINE_SOURCE == \"push\" && $CI_COMMIT_BRANCH !~ /^(dev|qa)$/'\n      when: never\n    - when: always\n"
         ),
-        "workflow:rules must drop push pipelines on feature branches with an open MR while keeping dev/qa push pipelines and every other source"
+        "workflow:rules must drop push pipelines on non-promotion branches with an open MR and keep every other source"
+    );
+    assert!(
+        !text.contains("    - if: '$CI_OPEN_MERGE_REQUESTS && $CI_PIPELINE_SOURCE == \"push\"'\n"),
+        "an open promotion MR must not suppress dev/qa push pipelines (the mirror runs only on them)"
     );
     let body = job_body(&text, "chart-tests");
     assert!(

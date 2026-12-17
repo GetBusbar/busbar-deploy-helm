@@ -23,6 +23,7 @@ when governance.enabled, so the Deployment never carries it.
 {{- $tmpVolume := .Values.tmpVolume | default dict -}}
 metadata:
   labels:
+    busbar.dev/component: workload
     {{- include "busbar.selectorLabels" . | nindent 4 }}
   annotations:
     {{- if .Values.reloadOnConfigChange }}
