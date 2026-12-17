@@ -12,9 +12,9 @@ ci_inherited_path=$PATH
 PATH=$ci_sys_path
 case "$(uname -s)" in
   Darwin) os=darwin; helm_sha=31513e1193da4eb4ae042eb5f98ef9aca7890cfa136f4707c8d4f70e2115bef6
-    sha256_check() { shasum -a 256 -c -; } ;;
+    sha256_check() { /usr/bin/shasum -a 256 -c -; } ;;
   *) os=linux; helm_sha=440cf7add0aee27ebc93fada965523c1dc2e0ab340d4348da2215737fc0d76ad
-    sha256_check() { sha256sum -c -; } ;;
+    sha256_check() { /usr/bin/sha256sum -c -; } ;;
 esac
 # Per-job dir: never a path another job (e.g. an unprotected branch job on the same host) wrote. The job's
 # after_script (*tools_cleanup) removes it by its job-id-scoped name.
@@ -24,7 +24,7 @@ export chart_tools
 # re-locks PATH, so later callers (install_unittest, chart_install.sh) get the same system-only download tools.
 fetch_verified() (
   PATH=$ci_sys_path
-  curl --disable --connect-timeout 10 --max-time 120 --fail --silent --show-error --location "$1" -o "$3"
+  /usr/bin/curl --disable --connect-timeout 10 --max-time 120 --fail --silent --show-error --location "$1" -o "$3"
   printf '%s  %s\n' "$2" "$3" | sha256_check
 )
 fetch_verified "https://get.helm.sh/helm-v3.19.0-$os-arm64.tar.gz" "$helm_sha" "$chart_tools/helm.tar.gz"

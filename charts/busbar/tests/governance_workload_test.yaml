@@ -672,3 +672,83 @@ tests:
     asserts:
       - failedTemplate:
           errorPattern: 'config\.store\.module="sqlite" is a store PLUGIN, but config\.plugins\.enabled is not true'
+  - it: blocks a workload rename when only an outgoing workload pod remains
+    template: statefulset.yaml
+    release: *handoff-release
+    set:
+      governance.enabled: true
+      nameOverride: gw
+    kubernetesProvider:
+      scheme: *handoff-scheme
+      objects:
+        - apiVersion: apps/v1
+          kind: Deployment
+          metadata:
+            name: unrelated
+            namespace: other-namespace
+        - apiVersion: apps/v1
+          kind: StatefulSet
+          metadata:
+            name: unrelated
+            namespace: other-namespace
+        - apiVersion: v1
+          kind: Pod
+          metadata:
+            name: handoff-busbar-0
+            namespace: handoff-test
+            labels:
+              helm.sh/chart: busbar-0.4.0
+              app.kubernetes.io/managed-by: Helm
+              busbar.dev/component: workload
+              app.kubernetes.io/instance: handoff
+              app.kubernetes.io/name: busbar
+    asserts:
+      - failedTemplate:
+          errorPattern: workload handoff requires deletion of outgoing pod handoff-busbar-0
+  - it: ignores a busbar-prefixed sibling subchart and the Helm test pod during nameOverride change
+    template: statefulset.yaml
+    release: *handoff-release
+    set:
+      governance.enabled: true
+      nameOverride: gw
+    kubernetesProvider:
+      scheme: *handoff-scheme
+      objects:
+        - apiVersion: apps/v1
+          kind: Deployment
+          metadata:
+            name: unrelated
+            namespace: other-namespace
+        - apiVersion: apps/v1
+          kind: StatefulSet
+          metadata:
+            name: handoff-busbar-admin
+            namespace: handoff-test
+            labels:
+              helm.sh/chart: busbar-admin-0.1.0
+              app.kubernetes.io/managed-by: Helm
+              app.kubernetes.io/instance: handoff
+              app.kubernetes.io/name: busbar-admin
+        - apiVersion: v1
+          kind: Pod
+          metadata:
+            name: handoff-busbar-admin-0
+            namespace: handoff-test
+            labels:
+              helm.sh/chart: busbar-admin-0.1.0
+              app.kubernetes.io/managed-by: Helm
+              app.kubernetes.io/instance: handoff
+              app.kubernetes.io/name: busbar-admin
+        - apiVersion: v1
+          kind: Pod
+          metadata:
+            name: handoff-gw-test-connection
+            namespace: handoff-test
+            labels:
+              helm.sh/chart: busbar-0.4.0
+              app.kubernetes.io/managed-by: Helm
+              app.kubernetes.io/instance: handoff
+              app.kubernetes.io/component: test
+    asserts:
+      - hasDocuments:
+          count: 1
