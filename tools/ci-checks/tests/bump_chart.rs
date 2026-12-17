@@ -210,9 +210,9 @@ fn malformed_candidates_refused_and_not_written() {
         "01.7.0",
         "1.7.0-01",
     ] {
-        let before = "version: 0.3.0\nappVersion: \"1.6.0\"\n";
+        let before = "version: 0.3.0\nappVersion: \"1.6.0\"\nannotations:\n  artifacthub.io/images: |\n    - name: busbar\n      image: getbusbar/busbar:1.6.0\n";
         let (out, after) = run_file("malformed", before, cand);
-        assert_ne!(out.status, 0, "{cand:?}");
+        assert_eq!(out.status, 2, "{cand:?}: stderr={}", out.stderr);
         assert_eq!(after, before, "{cand:?}");
     }
 }

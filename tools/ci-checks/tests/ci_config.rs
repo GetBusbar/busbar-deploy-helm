@@ -583,14 +583,25 @@ fn downloads_and_checksums_live_in_the_tools_script() {
 #[test]
 fn workflow_runs_only_when_expected() {
     let text = ci_text();
-    assert!(
-        text.contains("- if: '$CI_COMMIT_TAG && $CI_COMMIT_TAG !~ /^(v|chart-v)[0-9]/'"),
-        "workflow:rules lacks the never-guard for non-release tags"
-    );
-    assert!(
-        text.contains(
-            r#"- if: '$CI_PIPELINE_SOURCE == "push" && $CI_COMMIT_BRANCH && $CI_COMMIT_BRANCH !~ /^(dev|qa|main|train\/.+)$/'"#
+    let lines: Vec<&str> = text.lines().collect();
+    for (needle, label) in [
+        (
+            "- if: '$CI_COMMIT_TAG && $CI_COMMIT_TAG !~ /^(v|chart-v)[0-9]/'",
+            "non-release tags",
         ),
-        "workflow:rules lacks the never-guard for pushes to other branches"
-    );
+        (
+            r#"- if: '$CI_PIPELINE_SOURCE == "push" && $CI_COMMIT_BRANCH && $CI_COMMIT_BRANCH !~ /^(dev|qa|main|train\/.+)$/' "#.trim_end(),
+            "pushes to other branches",
+        ),
+    ] {
+        let idx = lines
+            .iter()
+            .position(|line| line.contains(needle))
+            .unwrap_or_else(|| panic!("workflow:rules lacks the never-guard for {label}"));
+        let next = lines.get(idx + 1).map(|l| l.trim()).unwrap_or("");
+        assert_eq!(
+            next, "when: never",
+            "workflow:rules guard for {label} must be followed immediately by `when: never`, got {next:?}"
+        );
+    }
 }

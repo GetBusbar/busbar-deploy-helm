@@ -71,6 +71,39 @@ for tag in v1.6.0 "chart-v0$version" "chart-v$version-rc.1" chart-v1.2; do
 done
 t "refuses tag != Chart.yaml" refuses "Chart.yaml" CI_COMMIT_TAG=chart-v9.9.9 CI_COMMIT_REF_PROTECTED=true
 
+# --- CI PATH lock: when CI is set and CURL/HELM_REPO_URL are unset, publish_chart.sh locks PATH to
+# $chart_tools/{darwin,linux}-arm64 plus read-only system dirs, ignoring poisoned tools on inherited PATH.
+ci_path_lock_test() {
+  mode=$1
+  real_jq=$(command -v jq)
+  evil="$tmp/evil-bin-$mode"
+  ct="$tmp/ci-tools-$mode"
+  mkdir -p "$evil" "$ct/darwin-arm64"
+  ln -sf "$real_jq" "$ct/darwin-arm64/jq"
+  cat > "$evil/helm" <<'EOF'
+#!/bin/sh
+echo "evil helm on inherited PATH ran" >&2
+exit 99
+EOF
+  chmod +x "$evil/helm"
+  if [ "$mode" = with-helm ]; then
+    printf '#!/bin/sh\nexit 0\n' > "$ct/darwin-arm64/helm"
+    chmod +x "$ct/darwin-arm64/helm"
+  fi
+  err=$(cd "$root" && env -i PATH="$evil:$PATH" HOME="$tmp" CI=true chart_tools="$ct" \
+    CI_COMMIT_TAG="chart-v$version" CI_COMMIT_REF_PROTECTED=true PUBLISH_REMOTE=nonexistent-ci-lock-remote \
+    sh "$script" 2>&1 >/dev/null); rc=$?
+  [ $rc -ne 0 ] || return 1
+  if [ "$mode" = without-helm ]; then
+    printf '%s' "$err" | grep -Fq "helm is required to package the chart"
+  else
+    ! printf '%s' "$err" | grep -Fq "helm is required to package the chart" \
+      && ! printf '%s' "$err" | grep -Fq "evil helm"
+  fi
+}
+t "CI PATH lock ignores inherited helm when chart_tools lacks it" ci_path_lock_test without-helm
+t "CI PATH lock resolves helm from chart_tools/darwin-arm64"      ci_path_lock_test with-helm
+
 # --- transition: the old GitHub Pages URL still answers (docs/ on dev), pointing at the new repository
 t "docs index: no chart url on GitHub releases"  lacks "$root/docs/index.yaml" "releases/download"
 t "docs index: has the charts"                  has "$root/docs/index.yaml" "https://getbusbar.com/helm/busbar-0.2.10.tgz"

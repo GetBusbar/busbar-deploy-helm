@@ -28,6 +28,8 @@ cleanup() {
   exit "$status"
 }
 trap cleanup EXIT
+trap 'exit 143' TERM
+trap 'exit 130' INT
 kind create cluster --name "$cluster" --kubeconfig "$KUBECONFIG" --wait 180s
 for fixture in default governance mutable; do
   release="t-$fixture"
