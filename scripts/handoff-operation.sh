@@ -445,14 +445,18 @@ then
   acquired=1
 else
   # The server may have created the Lease before the client lost the response.
+  # Always run at least one get_lease ownership check even if a signal arrived during create,
+  # so a persisted Lease belonging to this holder is never orphaned.
+  attempts_made=0
   for (( attempt=1; attempt<=reconcile_attempts; attempt++ )); do
-    if [[ $interrupted != 0 ]]; then
-      break
-    fi
+    attempts_made=$attempt
     if observed_lease=$(get_lease); then
       if reconciled_delete_options=$(lease_delete_options <<< "$observed_lease"); then
         acquired=1
         echo "handoff $operation: Lease create failed for '$namespace/$lease' (holder '$holder_id'); releasing the confirmed Lease before retry" >&2
+        if [[ $interrupted != 0 ]]; then
+          exit "$interrupted"
+        fi
         exit 1
       fi
       if jq -e --arg holder "$holder_id" '
@@ -472,7 +476,7 @@ else
       break
     fi
   done
-  echo "handoff $operation: could not confirm ownership of Lease '$namespace/$lease' after $reconcile_attempts attempts (context '${target[1]}', holder '$holder_id'). Inspect the Lease and remove it only after confirming its recorded holder has stopped." >&2
+  echo "handoff $operation: could not confirm ownership of Lease '$namespace/$lease' after $attempts_made attempts (context '${target[1]}', holder '$holder_id'). Inspect the Lease and remove it only after confirming its recorded holder has stopped." >&2
   if [[ $interrupted != 0 ]]; then
     exit "$interrupted"
   fi

@@ -51,6 +51,12 @@ case "$1" in
       exit 1
     fi
     printf '%s\n' "$manifest" > lease/manifest
+    if [[ -n ${CREATE_HOLD_FILE:-} ]]; then
+      for (( i=0; i<3000; i++ )); do
+        [[ -e $CREATE_HOLD_FILE ]] && break
+        sleep 0.02
+      done
+    fi
     if [[ ${CREATE_RESPONSE_LOST:-0} == 1 ]]; then
       echo 'Lease create response lost' >&2
       exit 1
@@ -426,10 +432,16 @@ CREATE_RESPONSE_LOST=1 GET_ERROR=1 HANDOFF_RECONCILE_ATTEMPTS=4 HANDOFF_RECONCIL
   EXPECTED_OPERATION=upgrade python3 -c 'import os, signal, sys; signal.signal(signal.SIGINT, signal.SIG_DFL); os.execvp(sys.argv[1], sys.argv[1:])' \
   "$root/scripts/handoff-upgrade.sh" "${target[@]}" "$namespace" "$release" "$chart" >"$work/reconcile-out" 2>&1 &
 rec_pid=$!
-for (( i=0; i<200; i++ )); do
+for (( i=0; i<3000; i++ )); do
   [[ -s $work/events ]] && grep -Fq 'get lease' "$work/events" && break
   sleep 0.02
 done
+if ! grep -Fq 'get lease' "$work/events" 2>/dev/null; then
+  echo "handoff reconcile test: timed out waiting for first get lease event" >&2
+  kill -KILL "$rec_pid" 2>/dev/null || true
+  wait "$rec_pid" 2>/dev/null || true
+  exit 1
+fi
 sleep 0.1
 kill -INT "$rec_pid"
 status=0
@@ -437,5 +449,40 @@ wait "$rec_pid" || status=$?
 output=$(cat "$work/reconcile-out")
 [[ $status == 130 && $output == *'could not confirm ownership of Lease'* ]] || exit 1
 rm -rf "$work/lease"
+
+# 5. Preflight catches outgoing unaliased pods with busbar.dev/chart=busbar even when --name is changed to a new nameOverride.
+cat > "$work/resources" <<'JSON'
+{"items":[{"apiVersion":"v1","kind":"Pod","metadata":{"name":"gw-0","labels":{"busbar.dev/component":"workload","busbar.dev/chart":"busbar","app.kubernetes.io/name":"gw"}}}]}
+JSON
+status=0
+"$root/scripts/handoff-preflight.sh" "${target[@]}" --name gateway "$namespace" "$release" >/dev/null 2>&1 || status=$?
+[[ $status == 1 ]] || { echo "preflight missed outgoing pod with busbar.dev/chart=busbar under new --name" >&2; exit 1; }
+printf '%s\n' '{"items":[]}' > "$work/resources"
+
+# 6. Signal arriving during kubectl create still runs at least one get_lease and cleans up an owned Lease.
+rm -f "$work/events" "$work/create-int-out"
+CREATE_RESPONSE_LOST=1 CREATE_HOLD_FILE="$work/create-hold" HANDOFF_RECONCILE_ATTEMPTS=4 HANDOFF_RECONCILE_INTERVAL=5 \
+  EXPECTED_OPERATION=upgrade python3 -c 'import os, signal, sys; signal.signal(signal.SIGINT, signal.SIG_DFL); os.execvp(sys.argv[1], sys.argv[1:])' \
+  "$root/scripts/handoff-upgrade.sh" "${target[@]}" "$namespace" "$release" "$chart" >"$work/create-int-out" 2>&1 &
+int_pid=$!
+for (( i=0; i<3000; i++ )); do
+  [[ -s $work/events ]] && grep -Fq 'create upgrade' "$work/events" && break
+  sleep 0.02
+done
+if ! grep -Fq 'create upgrade' "$work/events" 2>/dev/null; then
+  echo "handoff create-interrupt test: timed out waiting for create event" >&2
+  kill -KILL "$int_pid" 2>/dev/null || true
+  wait "$int_pid" 2>/dev/null || true
+  exit 1
+fi
+kill -INT "$int_pid"
+: > "$work/create-hold"
+status=0
+wait "$int_pid" || status=$?
+[[ $status == 130 ]] || { echo "expected exit 130 on create interrupt, got $status: $(cat "$work/create-int-out")" >&2; exit 1; }
+grep -Fq 'get lease' "$work/events" || { echo "create interrupt skipped get_lease reconciliation" >&2; exit 1; }
+grep -Fq 'delete' "$work/events" || { echo "create interrupt orphaned persisted Lease" >&2; exit 1; }
+[[ ! -e $work/lease ]] || { echo "Lease file still present after create-interrupt cleanup" >&2; exit 1; }
+rm -f "$work/create-hold"
 
 echo "Handoff operation tests passed"
