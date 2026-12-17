@@ -17,3 +17,6 @@ spec:
       port: {{ .Values.service.data.port }}
       targetPort: data
       protocol: TCP
+      {{- if .Values.dataTLS.enabled }}
+      appProtocol: https
+      {{- end }}

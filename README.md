@@ -159,7 +159,7 @@ done
 cargo test --manifest-path tools/ci-checks/Cargo.toml
 ```
 
-Unit tests use [helm-unittest](https://github.com/helm-unittest/helm-unittest). [`ct.yaml`](ct.yaml) configures [chart-testing](https://github.com/helm/chart-testing) lint and install runs against the `charts/busbar/ci/*-values.yaml` fixtures.
+Unit tests use [helm-unittest](https://github.com/helm-unittest/helm-unittest). [`ct.yaml`](ct.yaml) provides optional local [chart-testing](https://github.com/helm/chart-testing) settings for the `charts/busbar/ci/*-values.yaml` fixtures (routine CI runs `helm unittest`, `helm lint --strict`, `helm template`, and `tools/ci-checks` directly).
 
 **Coverage.** Every routine CI run covers unit tests, strict lint and render checks. Cluster installation testing is a separate, manually triggered run: it installs the chart into a kind cluster (`helm install --wait` plus `helm test`) for the `default`, `governance` and `mutable` fixtures, and it needs privileged Docker. A green routine run does not by itself prove that the chart installs successfully. The `admin-mtls` fixture is only tested at render time.
 

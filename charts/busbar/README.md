@@ -21,7 +21,10 @@ helm repo update
 helm install my-busbar busbar/busbar -f my-values.yaml
 ```
 
-To serve TLS from busbar, set `dataTLS.enabled=true,dataTLS.existingSecret=<secret>`.
+To serve TLS from busbar, set `dataTLS.enabled=true,dataTLS.existingSecret=<secret>` (the data
+Service sets `appProtocol: https`; if you also enable an Ingress controller such as ingress-nginx
+in front of a TLS backend, set its backend-protocol annotation, e.g.
+`nginx.ingress.kubernetes.io/backend-protocol: HTTPS`).
 To accept plaintext at the pod listener, set `dataTLS.acceptPlaintext=true`.
 The chart requires one of these choices. The ClusterIP Service forwards TCP.
 An external Ingress, gateway, or service mesh can terminate TLS for client traffic
