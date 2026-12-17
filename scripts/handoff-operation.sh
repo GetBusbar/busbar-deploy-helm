@@ -7,7 +7,7 @@ script_dir=$(dirname "$0")
 usage() {
   local destination='<chart>'
   [[ $operation != rollback ]] || destination='<revision>'
-  echo "Usage: handoff-$operation.sh --kube-context <context> [--kubeconfig <path>] [--name <chart-name>] <namespace> <release-name> $destination [extra helm $operation args...]" >&2
+  echo "Usage: handoff-$operation.sh --kube-context <context> [--kubeconfig <path>] [--name <app-name>] [--chart-name <chart-name>] <namespace> <release-name> $destination [extra helm $operation args...]" >&2
   exit 2
 }
 
@@ -24,11 +24,24 @@ if [[ ${1:-} == --kubeconfig ]]; then
   shift 2
 fi
 app_name=
-if [[ ${1:-} == --name ]]; then
-  [[ -n ${2:-} && $2 != --* ]] || usage
-  app_name=$2
-  shift 2
-fi
+chart_name=
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --name)
+      [[ -n ${2:-} && $2 != --* ]] || usage
+      app_name=$2
+      shift 2
+      ;;
+    --chart-name)
+      [[ -n ${2:-} && $2 != --* ]] || usage
+      chart_name=$2
+      shift 2
+      ;;
+    *)
+      break
+      ;;
+  esac
+done
 [[ $# -ge 3 && -n $3 && $3 != -* ]] || usage
 if [[ $operation == rollback && ! $3 =~ ^[1-9][0-9]*$ ]]; then
   usage
@@ -65,6 +78,10 @@ if [[ -n $app_name ]] && ! [[ ${#app_name} -le 63 && $app_name =~ ^[A-Za-z0-9]([
   echo "handoff $operation: invalid chart name '$app_name'" >&2
   exit 2
 fi
+if [[ -n $chart_name ]] && ! [[ ${#chart_name} -le 63 && $chart_name =~ ^[A-Za-z0-9]([-A-Za-z0-9_.]*[A-Za-z0-9])?$ ]]; then
+  echo "handoff $operation: invalid chart name '$chart_name'" >&2
+  exit 2
+fi
 label='[a-z0-9]([a-z0-9-]*[a-z0-9])?'
 if ! [[ ${#namespace} -le 63 && $namespace =~ ^$label$ && ${#release} -le 53 && $release =~ ^$label(\.$label)*$ ]]; then
   echo "handoff $operation: invalid namespace '$namespace' or release name '$release'" >&2
@@ -96,218 +113,232 @@ interrupted=0
 
 handoff_holder_prefixes=()
 chart_supports_handoff_holder() {
-  local schema="" listing="" member="" values="" arg="" result=""
-  local has_schema=0 has_chart=0
+  local arg=""
   local -a chart_flags=()
   handoff_holder_prefixes=()
 
-  collect_from_schema_json() {
-    jq -rs '
-      if length == 1 and (.[0] | type == "object") then
-        if (.[0].properties.governance.properties // {} | has("handoffHolder")) then
-          "top"
-        else
-          ([.[0].properties // {} | to_entries[] | select(.value.properties.governance.properties // {} | has("handoffHolder")) | "sub:" + .key] | if length > 0 then join("\n") else "none" end)
-        end
-      else error("expected one chart schema object") end
-    '
-  }
-
-  inspect_local_dir_deps() {
-    ruby -ryaml -rdate -rjson -e '
-      dest = ARGV[0]
-      chart_path = File.join(dest, "Chart.yaml")
-      exit 0 unless File.file?(chart_path)
-      chart = YAML.safe_load(File.read(chart_path), permitted_classes: [Date, Time], aliases: true)
-      deps = chart.is_a?(Hash) ? chart["dependencies"] : nil
-      exit 0 unless deps.is_a?(Array) && !deps.empty?
-      found = []
-      uninspected = false
-      deps.each do |dep|
-        next unless dep.is_a?(Hash)
-        name = dep["name"]
-        next unless name.is_a?(String) && !name.empty?
-        key = dep["alias"].is_a?(String) && !dep["alias"].empty? ? dep["alias"] : name
-        candidates = [
-          File.join(dest, "charts", key),
-          File.join(dest, "charts", name),
-        ]
-        sub_dir = candidates.find { |d| File.directory?(d) }
-        schema = nil
-        vals = nil
-        if sub_dir
-          sp = File.join(sub_dir, "values.schema.json")
-          vp = File.join(sub_dir, "values.yaml")
-          schema = File.read(sp) if File.file?(sp)
-          vals = File.read(vp) if File.file?(vp)
-        else
-          tgz = Dir.glob(File.join(dest, "charts", "{#{key},#{name}}*.{tgz,tar.gz}")).first
-          if tgz
-            listing = IO.popen(["tar", "-tzf", tgz], &:read)
-            if $?.success?
-              sm = listing.lines.map(&:chomp).find { |m| !m.start_with?("-") && m =~ /\A(\.\/)?[^\/]+\/values\.schema\.json\z/ }
-              vm = listing.lines.map(&:chomp).find { |m| !m.start_with?("-") && m =~ /\A(\.\/)?[^\/]+\/values\.yaml\z/ }
-              schema = IO.popen(["tar", "-xOzf", tgz, "--", sm], &:read) if sm
-              vals = IO.popen(["tar", "-xOzf", tgz, "--", vm], &:read) if vm
-            end
-          end
-        end
-        if schema
-          s = JSON.parse(schema)
-          if s.dig("properties", "governance", "properties", "handoffHolder")
-            found << "sub:#{key}"
-          end
-        elsif vals
-          y = YAML.safe_load(vals, permitted_classes: [Date, Time], aliases: true)
-          if y.is_a?(Hash) && y["governance"].is_a?(Hash) && y["governance"].key?("handoffHolder")
-            found << "sub:#{key}"
-          end
-        else
-          uninspected = true
-        end
-      end
-      if !found.empty?
-        found.uniq.each { |line| puts line }
-      elsif uninspected
-        exit 2
-      end
-    ' "$1"
-  }
-
-  inspect_tar_deps() {
-    local archive=$1
-    local listing_text=$2
-    ruby -ryaml -rdate -rjson -e '
-      archive = ARGV[0]
-      members = STDIN.read.lines.map(&:chomp)
-      exit 2 if members.any? { |m| m.start_with?("-") }
-      root_chart = members.find { |m| m =~ /\A(\.\/)?[^\/]+\/Chart\.yaml\z/ }
-      exit 0 unless root_chart
-      raw_chart = IO.popen(["tar", "-xOzf", archive, "--", root_chart], &:read)
-      exit 2 unless $?.success?
-      chart = YAML.safe_load(raw_chart, permitted_classes: [Date, Time], aliases: true)
-      deps = chart.is_a?(Hash) ? chart["dependencies"] : nil
-      exit 0 unless deps.is_a?(Array) && !deps.empty?
-      prefix = root_chart.sub(/Chart\.yaml\z/, "")
-      found = []
-      uninspected = false
-      deps.each do |dep|
-        next unless dep.is_a?(Hash)
-        name = dep["name"]
-        next unless name.is_a?(String) && !name.empty?
-        key = dep["alias"].is_a?(String) && !dep["alias"].empty? ? dep["alias"] : name
-        sm = members.find { |m| m == "#{prefix}charts/#{key}/values.schema.json" || m == "#{prefix}charts/#{name}/values.schema.json" }
-        vm = members.find { |m| m == "#{prefix}charts/#{key}/values.yaml" || m == "#{prefix}charts/#{name}/values.yaml" }
-        if sm
-          raw = IO.popen(["tar", "-xOzf", archive, "--", sm], &:read)
-          exit 2 unless $?.success?
-          s = JSON.parse(raw)
-          found << "sub:#{key}" if s.dig("properties", "governance", "properties", "handoffHolder")
-        elsif vm
-          raw = IO.popen(["tar", "-xOzf", archive, "--", vm], &:read)
-          exit 2 unless $?.success?
-          y = YAML.safe_load(raw, permitted_classes: [Date, Time], aliases: true)
-          found << "sub:#{key}" if y.is_a?(Hash) && y["governance"].is_a?(Hash) && y["governance"].key?("handoffHolder")
-        else
-          tgz_m = members.find { |m| m.start_with?("#{prefix}charts/#{key}-") || m.start_with?("#{prefix}charts/#{name}-") }
-          if tgz_m && (tgz_m.end_with?(".tgz") || tgz_m.end_with?(".tar.gz"))
-            sub_bytes = IO.popen(["tar", "-xOzf", archive, "--", tgz_m], "rb", &:read)
-            exit 2 unless $?.success?
-            require "tempfile"
-            Tempfile.create(["subchart", ".tgz"]) do |tf|
-              tf.binmode
-              tf.write(sub_bytes)
-              tf.flush
-              sub_list = IO.popen(["tar", "-tzf", tf.path], &:read)
-              exit 2 unless $?.success?
-              ssm = sub_list.lines.map(&:chomp).find { |m| !m.start_with?("-") && m =~ /\A(\.\/)?[^\/]+\/values\.schema\.json\z/ }
-              svm = sub_list.lines.map(&:chomp).find { |m| !m.start_with?("-") && m =~ /\A(\.\/)?[^\/]+\/values\.yaml\z/ }
-              if ssm
-                s = JSON.parse(IO.popen(["tar", "-xOzf", tf.path, "--", ssm], &:read))
-                found << "sub:#{key}" if s.dig("properties", "governance", "properties", "handoffHolder")
-              elsif svm
-                y = YAML.safe_load(IO.popen(["tar", "-xOzf", tf.path, "--", svm], &:read), permitted_classes: [Date, Time], aliases: true)
-                found << "sub:#{key}" if y.is_a?(Hash) && y["governance"].is_a?(Hash) && y["governance"].key?("handoffHolder")
-              else
-                uninspected = true
-              end
-            end
-          else
-            uninspected = true
-          end
-        end
-      end
-      if !found.empty?
-        found.uniq.each { |line| puts line }
-      elsif uninspected
-        exit 2
-      end
-    ' "$archive" <<< "$listing_text"
-  }
-
-  local supported=
-  if [[ -d $destination ]]; then
-    if [[ -f $destination/values.schema.json ]]; then
-      schema=$(cat "$destination/values.schema.json") || return 2
-      has_schema=1
-    elif [[ -f $destination/Chart.yaml ]]; then
-      has_chart=1
-    fi
-  elif [[ -f $destination && ( $destination == *.tgz || $destination == *.tar.gz ) ]]; then
-    listing=$(tar -tzf "$destination") || return 2
-    while IFS= read -r member; do
-      if [[ $member == -* ]]; then
-        return 2
-      fi
-      if [[ $member =~ ^(\./)?[^/]+/values\.schema\.json$ ]]; then
-        schema=$(tar -xOzf "$destination" -- "$member") || return 2
-        has_schema=1
-      elif [[ $member =~ ^(\./)?[^/]+/Chart\.yaml$ ]]; then
-        has_chart=1
-      fi
-    done <<< "$listing"
+  if ! command -v ruby >/dev/null 2>&1; then
+    echo "handoff $operation: required tool 'ruby' not found on PATH (needed to inspect chart values)" >&2
+    exit 1
   fi
-  if [[ $has_schema == 1 ]]; then
-    supported=$(collect_from_schema_json <<< "$schema") || return 2
-    if [[ $supported == top ]]; then
-      handoff_holder_prefixes=("")
-      return 0
-    elif [[ $supported != none ]]; then
+
+  inspect_local_chart() {
+    local target=$1
+    local out=
+    out=$(ruby -Eutf-8:utf-8 -ryaml -rdate -rjson -rtempfile -e '
+      target = ARGV[0]
+      parse_json = lambda do |bytes|
+        JSON.parse(bytes.dup.force_encoding(Encoding::UTF_8))
+      end
+      parse_yaml = lambda do |bytes|
+        YAML.safe_load(bytes.dup.force_encoding(Encoding::UTF_8), permitted_classes: [Date, Time, Symbol], aliases: true)
+      end
+      tar_list = lambda do |archive|
+        out = IO.popen(["tar", "-tzf", archive], "rb", &:read)
+        exit 2 unless $?.success?
+        members = out.lines.map { |l| l.chomp.force_encoding(Encoding::UTF_8) }
+        exit 2 if members.any? { |m| m.start_with?("-") }
+        members
+      end
+      tar_read = lambda do |archive, member|
+        bytes = IO.popen(["tar", "-xOzf", archive, "--", member], "rb", &:read)
+        exit 2 unless $?.success?
+        bytes
+      end
+      read_dep_from_archive = lambda do |archive_path|
+        members = tar_list.call(archive_path)
+        chart_m = members.find { |m| m =~ /\A(\.\/)?[^\/]+\/Chart\.yaml\z/ }
+        next nil unless chart_m
+        sub_chart = parse_yaml.call(tar_read.call(archive_path, chart_m))
+        next nil unless sub_chart.is_a?(Hash)
+        sm = members.find { |m| m =~ /\A(\.\/)?[^\/]+\/values\.schema\.json\z/ }
+        vm = members.find { |m| m =~ /\A(\.\/)?[^\/]+\/values\.yaml\z/ }
+        [
+          sub_chart["name"],
+          sm ? tar_read.call(archive_path, sm) : nil,
+          vm ? tar_read.call(archive_path, vm) : nil
+        ]
+      end
+      find_archive_and_read = lambda do |candidates, dep_name, key, materialize|
+        patterns = [dep_name, key].uniq.map { |n| /\A#{Regexp.escape(n)}-v?\d.*\.(tgz|tar\.gz)\z/ }
+        patterns.each do |pat|
+          candidates.select { |base, _ref| base =~ pat }.sort_by { |base, _ref| base }.each do |_base, ref|
+            info = materialize.call(ref) do |tgz_path|
+              read_dep_from_archive.call(tgz_path)
+            end
+            next unless info && info[0] == dep_name
+            return [info[1], info[2]]
+          end
+        end
+        nil
+      end
+
+      schema = nil
+      vals = nil
+      raw_chart = nil
+      dep_reader = nil
+
+      if File.directory?(target)
+        sp = File.join(target, "values.schema.json")
+        vp = File.join(target, "values.yaml")
+        cp = File.join(target, "Chart.yaml")
+        schema = File.binread(sp) if File.file?(sp)
+        vals = File.binread(vp) if File.file?(vp)
+        raw_chart = File.binread(cp) if File.file?(cp)
+        dep_reader = lambda do |dep_name, key|
+          sub_dir = [key, dep_name].uniq.map { |n| File.join(target, "charts", n) }.find do |d|
+            next false unless File.directory?(d)
+            d_chart = File.join(d, "Chart.yaml")
+            if File.file?(d_chart)
+              c = parse_yaml.call(File.binread(d_chart))
+              c.is_a?(Hash) && c["name"] == dep_name
+            else
+              true
+            end
+          end
+          if sub_dir
+            dsp = File.join(sub_dir, "values.schema.json")
+            dvp = File.join(sub_dir, "values.yaml")
+            [
+              File.file?(dsp) ? File.binread(dsp) : nil,
+              File.file?(dvp) ? File.binread(dvp) : nil
+            ]
+          else
+            charts_dir = File.join(target, "charts")
+            if File.directory?(charts_dir)
+              cands = Dir.children(charts_dir).map { |f| [f, File.join(charts_dir, f)] }.select { |_f, p| File.file?(p) }
+              find_archive_and_read.call(cands, dep_name, key, ->(p, &blk) { blk.call(p) })
+            end
+          end
+        end
+      elsif File.file?(target) && (target.end_with?(".tgz") || target.end_with?(".tar.gz"))
+        members = tar_list.call(target)
+        sm = members.find { |m| m =~ /\A(\.\/)?[^\/]+\/values\.schema\.json\z/ }
+        vm = members.find { |m| m =~ /\A(\.\/)?[^\/]+\/values\.yaml\z/ }
+        cm = members.find { |m| m =~ /\A(\.\/)?[^\/]+\/Chart\.yaml\z/ }
+        schema = tar_read.call(target, sm) if sm
+        vals = tar_read.call(target, vm) if vm
+        raw_chart = tar_read.call(target, cm) if cm
+        prefix = cm ? cm.sub(/Chart\.yaml\z/, "") : (sm ? sm.sub(/values\.schema\.json\z/, "") : (vm ? vm.sub(/values\.yaml\z/, "") : ""))
+        dep_reader = lambda do |dep_name, key|
+          dsm = nil
+          dvm = nil
+          [key, dep_name].uniq.each do |n|
+            dcm = "#{prefix}charts/#{n}/Chart.yaml"
+            if members.include?(dcm)
+              c = parse_yaml.call(tar_read.call(target, dcm))
+              next unless c.is_a?(Hash) && c["name"] == dep_name
+            end
+            cand_sm = "#{prefix}charts/#{n}/values.schema.json"
+            cand_vm = "#{prefix}charts/#{n}/values.yaml"
+            if members.include?(cand_sm) || members.include?(cand_vm)
+              dsm = cand_sm if members.include?(cand_sm)
+              dvm = cand_vm if members.include?(cand_vm)
+              break
+            end
+          end
+          if dsm || dvm
+            [
+              dsm ? tar_read.call(target, dsm) : nil,
+              dvm ? tar_read.call(target, dvm) : nil
+            ]
+          else
+            cands = members.select { |m| m.start_with?("#{prefix}charts/") }
+              .map { |m| [m.delete_prefix("#{prefix}charts/"), m] }
+              .reject { |base, _m| base.include?("/") || base.empty? }
+            find_archive_and_read.call(cands, dep_name, key, lambda do |m, &blk|
+              sub_bytes = tar_read.call(target, m)
+              Tempfile.create(["subchart", ".tgz"]) do |tf|
+                tf.binmode
+                tf.write(sub_bytes)
+                tf.flush
+                blk.call(tf.path)
+              end
+            end)
+          end
+        end
+      else
+        exit 2
+      end
+
+      found = []
+      if schema
+        s = parse_json.call(schema)
+        exit 2 unless s.is_a?(Hash)
+        if s.dig("properties", "governance", "properties", "handoffHolder")
+          puts "top"
+          exit 0
+        end
+        props = s["properties"]
+        if props.is_a?(Hash)
+          props.each do |k, v|
+            found << "sub:#{k}" if v.is_a?(Hash) && v.dig("properties", "governance", "properties", "handoffHolder")
+          end
+        end
+      elsif vals
+        y = parse_yaml.call(vals)
+        if y.is_a?(Hash)
+          if y["governance"].is_a?(Hash) && y["governance"].key?("handoffHolder")
+            puts "top"
+            exit 0
+          end
+          y.each do |k, v|
+            found << "sub:#{k}" if v.is_a?(Hash) && v["governance"].is_a?(Hash) && v["governance"].key?("handoffHolder")
+          end
+        end
+      end
+
+      uninspected = false
+      if raw_chart
+        chart = parse_yaml.call(raw_chart)
+        deps = chart.is_a?(Hash) ? chart["dependencies"] : nil
+        if deps.is_a?(Array) && !deps.empty?
+          deps.each do |dep|
+            next unless dep.is_a?(Hash)
+            name = dep["name"]
+            next unless name.is_a?(String) && !name.empty?
+            key = dep["alias"].is_a?(String) && !dep["alias"].empty? ? dep["alias"] : name
+            sub_schema, sub_vals = dep_reader.call(name, key)
+            if sub_schema
+              s = parse_json.call(sub_schema)
+              exit 2 unless s.is_a?(Hash)
+              found << "sub:#{key}" if s.dig("properties", "governance", "properties", "handoffHolder")
+            elsif sub_vals
+              y = parse_yaml.call(sub_vals)
+              found << "sub:#{key}" if y.is_a?(Hash) && y["governance"].is_a?(Hash) && y["governance"].key?("handoffHolder")
+            else
+              uninspected = true
+            end
+          end
+        end
+      end
+
+      if !found.empty?
+        found.uniq.each { |line| puts line }
+        exit 0
+      elsif uninspected
+        exit 2
+      else
+        exit 1
+      end
+    ' "$target") || return $?
+    if [[ -n $out ]]; then
       while IFS= read -r line; do
-        [[ $line == sub:* ]] && handoff_holder_prefixes+=("${line#sub:}.")
-      done <<< "$supported"
+        if [[ $line == top ]]; then
+          handoff_holder_prefixes=("")
+        elif [[ $line == sub:* ]]; then
+          handoff_holder_prefixes+=("${line#sub:}.")
+        fi
+      done <<< "$out"
       return 0
-    fi
-    if [[ -d $destination && -f $destination/Chart.yaml ]]; then
-      supported=$(inspect_local_dir_deps "$destination") || return 2
-      if [[ -n $supported ]]; then
-        while IFS= read -r line; do
-          [[ $line == sub:* ]] && handoff_holder_prefixes+=("${line#sub:}.")
-        done <<< "$supported"
-        return 0
-      fi
-    elif [[ -n $listing && $has_chart == 1 ]]; then
-      supported=$(inspect_tar_deps "$destination" "$listing") || return 2
-      if [[ -n $supported ]]; then
-        while IFS= read -r line; do
-          [[ $line == sub:* ]] && handoff_holder_prefixes+=("${line#sub:}.")
-        done <<< "$supported"
-        return 0
-      fi
     fi
     return 1
-  elif [[ $has_chart == 1 ]]; then
-    if [[ -d $destination ]]; then
-      supported=$(inspect_local_dir_deps "$destination") || return 2
-    else
-      supported=$(inspect_tar_deps "$destination" "$listing") || return 2
-    fi
-    if [[ -n $supported ]]; then
-      while IFS= read -r line; do
-        [[ $line == sub:* ]] && handoff_holder_prefixes+=("${line#sub:}.")
-      done <<< "$supported"
-      return 0
-    fi
+  }
+
+  local rc=0
+  if [[ -d $destination || ( -f $destination && ( $destination == *.tgz || $destination == *.tar.gz ) ) ]]; then
+    inspect_local_chart "$destination" || rc=$?
+    return "$rc"
   fi
 
   while (( $# )); do
@@ -315,7 +346,7 @@ chart_supports_handoff_holder() {
     shift
     case "${arg%%=*}" in
       --) break ;;
-      --devel|--insecure-skip-tls-verify|--plain-http|--pass-credentials|--verify|--prov)
+      --devel|--insecure-skip-tls-verify|--plain-http|--pass-credentials|--pass-credentials-all|--verify|--prov)
         chart_flags+=("$arg") ;;
       --repo|--version|--ca-file|--cert-file|--key-file|--username|--password|--keyring|--registry-config|--repository-config|--repository-cache)
         chart_flags+=("$arg")
@@ -326,36 +357,26 @@ chart_supports_handoff_holder() {
         fi ;;
     esac
   done
-  if ! command -v ruby >/dev/null 2>&1; then
-    echo "handoff $operation: required tool 'ruby' not found on PATH (needed to inspect remote chart values)" >&2
-    exit 1
+
+  local pull_dir=
+  pull_dir=$(mktemp -d) || return 2
+  if ! "$helm_bin" pull "$destination" --destination "$pull_dir" ${chart_flags[@]+"${chart_flags[@]}"} >/dev/null; then
+    rm -rf "$pull_dir"
+    return 2
   fi
-  values=$("$helm_bin" show values "$destination" ${chart_flags[@]+"${chart_flags[@]}"}) || return 2
-  result=$(ruby -ryaml -rdate -e '
-    doc = YAML.safe_load(STDIN.read, permitted_classes: [Date, Time], aliases: true)
-    if doc.is_a?(Hash) && doc["governance"].is_a?(Hash) && doc["governance"].key?("handoffHolder")
-      puts "top"
-    elsif doc.is_a?(Hash)
-      subs = doc.select { |_k, v| v.is_a?(Hash) && v["governance"].is_a?(Hash) && v["governance"].key?("handoffHolder") }.keys
-      if subs.empty?
-        puts "none"
-      else
-        subs.each { |k| puts "sub:#{k}" }
-      end
-    else
-      puts "none"
-    end
-  ' <<< "$values") || return 2
-  if [[ $result == top ]]; then
-    handoff_holder_prefixes=("")
-    return 0
-  elif [[ $result != none ]]; then
-    while IFS= read -r line; do
-      [[ $line == sub:* ]] && handoff_holder_prefixes+=("${line#sub:}.")
-    done <<< "$result"
-    return 0
+  local -a pulled=()
+  local f=
+  for f in "$pull_dir"/*.tgz "$pull_dir"/*.tar.gz; do
+    [[ -e $f ]] && pulled+=("$f")
+  done
+  if [[ ${#pulled[@]} -ne 1 ]]; then
+    rm -rf "$pull_dir"
+    return 2
   fi
-  return 1
+  rc=0
+  inspect_local_chart "${pulled[0]}" || rc=$?
+  rm -rf "$pull_dir"
+  return "$rc"
 }
 
 if [[ $operation == upgrade ]]; then
@@ -492,6 +513,9 @@ fi
 preflight_args=("${target[@]}")
 if [[ -n $app_name ]]; then
   preflight_args+=(--name "$app_name")
+fi
+if [[ -n $chart_name ]]; then
+  preflight_args+=(--chart-name "$chart_name")
 fi
 "$script_dir/handoff-preflight.sh" "${preflight_args[@]}" "$namespace" "$release"
 "$helm_bin" "$operation" "$release" "$destination" --namespace "$namespace" "${target[@]}" "$@"

@@ -21,16 +21,19 @@ fi
 # a sibling subchart in the same release is not mistaken for an outgoing busbar workload.
 app_name=busbar
 chart_name=busbar
+explicit_selector=0
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --name)
       [[ -n ${2:-} ]] || usage
       app_name=$2
+      explicit_selector=1
       shift 2
       ;;
     --chart-name)
       [[ -n ${2:-} ]] || usage
       chart_name=$2
+      explicit_selector=1
       shift 2
       ;;
     *)
@@ -71,14 +74,17 @@ if ! resources=$("$KUBECTL" "${kube_args[@]}" --namespace "$namespace" "--reques
   echo "handoff preflight: kubectl could not verify '$release' in namespace '$namespace' in context '$kube_context'" >&2
   exit 1
 fi
-if ! live=$(jq -er --arg name "$app_name" --arg chart_name "$chart_name" '
+if ! live=$(jq -er --arg name "$app_name" --arg chart_name "$chart_name" --argjson explicit_selector "$explicit_selector" '
   .items
   | if type != "array" then error("expected a resource list") else . end
+  | ($chart_name | gsub("(?<c>[.^$*+?()\\[\\]{}|\\\\])"; "\\\(.c)")) as $escaped_chart
+  | ("^" + $escaped_chart + "-v?[0-9]") as $chart_pattern
   | map(
       (.metadata.labels // {}) as $labels
-      | (($labels["helm.sh/chart"] // "") | test("^busbar-v?[0-9]")) as $is_busbar_chart
+      | (($labels["helm.sh/chart"] // "") | test($chart_pattern)) as $is_busbar_chart
       | ($labels["busbar.dev/chart"] // "") as $pod_chart
       | ($pod_chart == "" or $pod_chart == $name or $pod_chart == $chart_name) as $matches_chart
+      | ($labels["busbar.dev/component"] == "workload" and ($matches_chart | not) and $explicit_selector == 0) as $unrecognized_workload
       | if (.metadata.name | type) != "string" then error("expected a resource name")
       elif .kind == "Deployment" or .kind == "StatefulSet" then
         select($labels["app.kubernetes.io/name"] == $name or $is_busbar_chart)
@@ -89,15 +95,20 @@ if ! live=$(jq -er --arg name "$app_name" --arg chart_name "$chart_name" '
           and (
             $labels["app.kubernetes.io/name"] == $name
             or (
+              $labels["busbar.dev/component"] == "workload"
+              and ($matches_chart or $explicit_selector == 0)
+            )
+            or (
               $matches_chart
-              and (
-                $labels["busbar.dev/component"] == "workload"
-                or $is_busbar_chart
-              )
+              and $is_busbar_chart
             )
           )
         )
-        | "Pod/\(.metadata.name)"
+        | if $unrecognized_workload then
+            "Pod/\(.metadata.name) (unrecognized busbar.dev/chart=\($pod_chart); pass --name or --chart-name)"
+          else
+            "Pod/\(.metadata.name)"
+          end
       else error("unexpected resource kind") end
     )
   | join("\n")

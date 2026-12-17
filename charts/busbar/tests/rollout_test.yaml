@@ -48,7 +48,7 @@ tests:
           path: spec.template.metadata.annotations["checksum/secret"]
       - notEqual:
           path: spec.template.metadata.annotations["checksum/secret"]
-          value: 93b5b0ed21ac1169194268ead97620e6bdcefd02954d49a7ad0d24bf3952999c
+          value: a27076d04e5f1a83f4e48ddcd9035610ec4fa53812bc8cc9728c3b4e372c4fa7
   - it: secret checksum ignores the chart version labels
     template: deployment.yaml
     chart:
@@ -57,7 +57,7 @@ tests:
     asserts:
       - equal:
           path: spec.template.metadata.annotations["checksum/secret"]
-          value: 93b5b0ed21ac1169194268ead97620e6bdcefd02954d49a7ad0d24bf3952999c
+          value: a27076d04e5f1a83f4e48ddcd9035610ec4fa53812bc8cc9728c3b4e372c4fa7
   - it: no secret checksum for an external Secret
     template: deployment.yaml
     set:

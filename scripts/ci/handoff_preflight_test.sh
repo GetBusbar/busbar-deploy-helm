@@ -94,6 +94,19 @@ printf '%s\n' '{"items":[{"kind":"Pod","metadata":{"name":"gw-sts-0","labels":{"
 expect_blocked Pod/gw-sts-0
 printf '%s\n' '{"items":[{"kind":"Pod","metadata":{"name":"team.prod-busbar-test-connection","labels":{"app.kubernetes.io/instance":"team.prod","app.kubernetes.io/component":"test","helm.sh/chart":"busbar-0.4.0"}}},{"kind":"Deployment","metadata":{"name":"team.prod-busbar-ui","labels":{"app.kubernetes.io/instance":"team.prod","app.kubernetes.io/name":"busbar-ui","helm.sh/chart":"busbar-ui-1.0.0"}}},{"kind":"Pod","metadata":{"name":"team.prod-busbar-ui-0","labels":{"app.kubernetes.io/instance":"team.prod","app.kubernetes.io/name":"busbar-ui","helm.sh/chart":"busbar-ui-1.0.0"}}}]}' > "$FIXTURE"
 "$preflight" "${target[@]}" handoff-test team.prod
+# An aliased subchart workload pod with an unrecognized busbar.dev/chart fails closed when no --name/--chart-name is given,
+# and --chart-name matches both the aliased Deployment/StatefulSet and its Pod while escaping regex metacharacters.
+printf '%s\n' '{"items":[{"kind":"Deployment","metadata":{"name":"team.prod-gateway","labels":{"app.kubernetes.io/instance":"team.prod","app.kubernetes.io/name":"gateway","helm.sh/chart":"gateway-0.4.0"}}},{"kind":"Pod","metadata":{"name":"team.prod-gateway-0","labels":{"app.kubernetes.io/instance":"team.prod","app.kubernetes.io/name":"gateway","helm.sh/chart":"gateway-0.4.0","busbar.dev/component":"workload","busbar.dev/chart":"gateway"}}}]}' > "$FIXTURE"
+expect_blocked Pod/team.prod-gateway-0 'unrecognized busbar.dev/chart=gateway'
+preflight_args+=(--chart-name gateway)
+expect_blocked Deployment/team.prod-gateway Pod/team.prod-gateway-0
+preflight_args=("${target[@]}")
+printf '%s\n' '{"items":[{"kind":"Deployment","metadata":{"name":"team.prod-gwaa","labels":{"app.kubernetes.io/instance":"team.prod","app.kubernetes.io/name":"gwaa","helm.sh/chart":"gwaa-0.4.0"}}}]}' > "$FIXTURE"
+"$preflight" "${target[@]}" --chart-name gw.a handoff-test team.prod
+printf '%s\n' '{"items":[{"kind":"Deployment","metadata":{"name":"team.prod-gw.a","labels":{"app.kubernetes.io/instance":"team.prod","app.kubernetes.io/name":"gw.a","helm.sh/chart":"gw.a-0.4.0"}}}]}' > "$FIXTURE"
+preflight_args+=(--chart-name gw.a)
+expect_blocked Deployment/team.prod-gw.a
+preflight_args=("${target[@]}")
 printf '%s\n' '{"items":[]}' > "$FIXTURE"
 "$preflight" "${target[@]}" handoff-test team.prod
 KUBECTL_REQUEST_TIMEOUT=2m EXPECTED_REQUEST_TIMEOUT=2m "$preflight" "${target[@]}" handoff-test team.prod
