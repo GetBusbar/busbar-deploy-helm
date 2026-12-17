@@ -392,14 +392,10 @@ exit 0
             );
         }
         assert!(
-            calls.contains("helm test t-default --timeout 3m"),
+            calls.contains("helm test t-default --timeout 3m --logs"),
             "{calls}"
         );
         if fail_helm == "yes" {
-            assert!(
-                calls.contains("kubectl logs t-default-busbar-test-connection"),
-                "{calls}"
-            );
             assert!(!calls.contains("helm uninstall"), "{calls}");
         } else {
             assert!(calls.contains("helm uninstall t-mutable --wait"), "{calls}");
