@@ -1,5 +1,5 @@
 suite: data-plane TLS wiring
-templates: [deployment.yaml, configmap.yaml, secret.yaml, tests/test-connection.yaml]
+templates: [deployment.yaml, configmap.yaml, secret.yaml, ingress.yaml, tests/test-connection.yaml]
 values: [../ci/default-values.yaml]
 release:
   name: test-release
@@ -56,3 +56,19 @@ tests:
       - equal:
           path: spec.template.spec.containers[0].image
           value: getbusbar/busbar:7.8.9
+  - it: treats ingress.tls entries with empty or omitted hosts as covering all ingress rules
+    template: ingress.yaml
+    set:
+      ingress.enabled: true
+      ingress.hosts:
+        - host: gw.example.com
+          paths:
+            - path: /
+        - host: ""
+          paths:
+            - path: /healthz
+      ingress.tls:
+        - secretName: gw-wildcard-tls
+    asserts:
+      - hasDocuments:
+          count: 1

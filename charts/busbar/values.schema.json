@@ -7,6 +7,10 @@
     "serviceNameOverride": { "type": "string", "maxLength": 63, "pattern": "^([a-z]([-a-z0-9]*[a-z0-9])?)?$" }
   },
   "properties": {
+    "enabled": {
+      "type": "boolean",
+      "description": "Reserved for Helm parent-chart dependency conditions (condition: busbar.enabled)."
+    },
     "image": {
       "type": "object",
       "additionalProperties": false,

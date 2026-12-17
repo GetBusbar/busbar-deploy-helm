@@ -94,15 +94,165 @@ acquired=0
 reconciled_delete_options=
 interrupted=0
 
-handoff_holder_prefix=
+handoff_holder_prefixes=()
 chart_supports_handoff_holder() {
-  local schema= listing member values arg result prefix=
-  local has_schema=0
+  local schema="" listing="" member="" values="" arg="" result=""
+  local has_schema=0 has_chart=0
   local -a chart_flags=()
-  handoff_holder_prefix=
-  if [[ -d $destination && -f $destination/values.schema.json ]]; then
-    schema=$(cat "$destination/values.schema.json") || return 2
-    has_schema=1
+  handoff_holder_prefixes=()
+
+  collect_from_schema_json() {
+    jq -rs '
+      if length == 1 and (.[0] | type == "object") then
+        if (.[0].properties.governance.properties // {} | has("handoffHolder")) then
+          "top"
+        else
+          ([.[0].properties // {} | to_entries[] | select(.value.properties.governance.properties // {} | has("handoffHolder")) | "sub:" + .key] | if length > 0 then join("\n") else "none" end)
+        end
+      else error("expected one chart schema object") end
+    '
+  }
+
+  inspect_local_dir_deps() {
+    ruby -ryaml -rdate -rjson -e '
+      dest = ARGV[0]
+      chart_path = File.join(dest, "Chart.yaml")
+      exit 0 unless File.file?(chart_path)
+      chart = YAML.safe_load(File.read(chart_path), permitted_classes: [Date, Time], aliases: true)
+      deps = chart.is_a?(Hash) ? chart["dependencies"] : nil
+      exit 0 unless deps.is_a?(Array) && !deps.empty?
+      found = []
+      uninspected = false
+      deps.each do |dep|
+        next unless dep.is_a?(Hash)
+        name = dep["name"]
+        next unless name.is_a?(String) && !name.empty?
+        key = dep["alias"].is_a?(String) && !dep["alias"].empty? ? dep["alias"] : name
+        candidates = [
+          File.join(dest, "charts", key),
+          File.join(dest, "charts", name),
+        ]
+        sub_dir = candidates.find { |d| File.directory?(d) }
+        schema = nil
+        vals = nil
+        if sub_dir
+          sp = File.join(sub_dir, "values.schema.json")
+          vp = File.join(sub_dir, "values.yaml")
+          schema = File.read(sp) if File.file?(sp)
+          vals = File.read(vp) if File.file?(vp)
+        else
+          tgz = Dir.glob(File.join(dest, "charts", "{#{key},#{name}}*.{tgz,tar.gz}")).first
+          if tgz
+            listing = IO.popen(["tar", "-tzf", tgz], &:read)
+            if $?.success?
+              sm = listing.lines.map(&:chomp).find { |m| !m.start_with?("-") && m =~ /\A(\.\/)?[^\/]+\/values\.schema\.json\z/ }
+              vm = listing.lines.map(&:chomp).find { |m| !m.start_with?("-") && m =~ /\A(\.\/)?[^\/]+\/values\.yaml\z/ }
+              schema = IO.popen(["tar", "-xOzf", tgz, "--", sm], &:read) if sm
+              vals = IO.popen(["tar", "-xOzf", tgz, "--", vm], &:read) if vm
+            end
+          end
+        end
+        if schema
+          s = JSON.parse(schema)
+          if s.dig("properties", "governance", "properties", "handoffHolder")
+            found << "sub:#{key}"
+          end
+        elsif vals
+          y = YAML.safe_load(vals, permitted_classes: [Date, Time], aliases: true)
+          if y.is_a?(Hash) && y["governance"].is_a?(Hash) && y["governance"].key?("handoffHolder")
+            found << "sub:#{key}"
+          end
+        else
+          uninspected = true
+        end
+      end
+      if !found.empty?
+        found.uniq.each { |line| puts line }
+      elsif uninspected
+        exit 2
+      end
+    ' "$1"
+  }
+
+  inspect_tar_deps() {
+    local archive=$1
+    local listing_text=$2
+    ruby -ryaml -rdate -rjson -e '
+      archive = ARGV[0]
+      members = STDIN.read.lines.map(&:chomp)
+      exit 2 if members.any? { |m| m.start_with?("-") }
+      root_chart = members.find { |m| m =~ /\A(\.\/)?[^\/]+\/Chart\.yaml\z/ }
+      exit 0 unless root_chart
+      raw_chart = IO.popen(["tar", "-xOzf", archive, "--", root_chart], &:read)
+      exit 2 unless $?.success?
+      chart = YAML.safe_load(raw_chart, permitted_classes: [Date, Time], aliases: true)
+      deps = chart.is_a?(Hash) ? chart["dependencies"] : nil
+      exit 0 unless deps.is_a?(Array) && !deps.empty?
+      prefix = root_chart.sub(/Chart\.yaml\z/, "")
+      found = []
+      uninspected = false
+      deps.each do |dep|
+        next unless dep.is_a?(Hash)
+        name = dep["name"]
+        next unless name.is_a?(String) && !name.empty?
+        key = dep["alias"].is_a?(String) && !dep["alias"].empty? ? dep["alias"] : name
+        sm = members.find { |m| m == "#{prefix}charts/#{key}/values.schema.json" || m == "#{prefix}charts/#{name}/values.schema.json" }
+        vm = members.find { |m| m == "#{prefix}charts/#{key}/values.yaml" || m == "#{prefix}charts/#{name}/values.yaml" }
+        if sm
+          raw = IO.popen(["tar", "-xOzf", archive, "--", sm], &:read)
+          exit 2 unless $?.success?
+          s = JSON.parse(raw)
+          found << "sub:#{key}" if s.dig("properties", "governance", "properties", "handoffHolder")
+        elsif vm
+          raw = IO.popen(["tar", "-xOzf", archive, "--", vm], &:read)
+          exit 2 unless $?.success?
+          y = YAML.safe_load(raw, permitted_classes: [Date, Time], aliases: true)
+          found << "sub:#{key}" if y.is_a?(Hash) && y["governance"].is_a?(Hash) && y["governance"].key?("handoffHolder")
+        else
+          tgz_m = members.find { |m| m.start_with?("#{prefix}charts/#{key}-") || m.start_with?("#{prefix}charts/#{name}-") }
+          if tgz_m && (tgz_m.end_with?(".tgz") || tgz_m.end_with?(".tar.gz"))
+            sub_bytes = IO.popen(["tar", "-xOzf", archive, "--", tgz_m], "rb", &:read)
+            exit 2 unless $?.success?
+            require "tempfile"
+            Tempfile.create(["subchart", ".tgz"]) do |tf|
+              tf.binmode
+              tf.write(sub_bytes)
+              tf.flush
+              sub_list = IO.popen(["tar", "-tzf", tf.path], &:read)
+              exit 2 unless $?.success?
+              ssm = sub_list.lines.map(&:chomp).find { |m| !m.start_with?("-") && m =~ /\A(\.\/)?[^\/]+\/values\.schema\.json\z/ }
+              svm = sub_list.lines.map(&:chomp).find { |m| !m.start_with?("-") && m =~ /\A(\.\/)?[^\/]+\/values\.yaml\z/ }
+              if ssm
+                s = JSON.parse(IO.popen(["tar", "-xOzf", tf.path, "--", ssm], &:read))
+                found << "sub:#{key}" if s.dig("properties", "governance", "properties", "handoffHolder")
+              elsif svm
+                y = YAML.safe_load(IO.popen(["tar", "-xOzf", tf.path, "--", svm], &:read), permitted_classes: [Date, Time], aliases: true)
+                found << "sub:#{key}" if y.is_a?(Hash) && y["governance"].is_a?(Hash) && y["governance"].key?("handoffHolder")
+              else
+                uninspected = true
+              end
+            end
+          else
+            uninspected = true
+          end
+        end
+      end
+      if !found.empty?
+        found.uniq.each { |line| puts line }
+      elsif uninspected
+        exit 2
+      end
+    ' "$archive" <<< "$listing_text"
+  }
+
+  local supported=
+  if [[ -d $destination ]]; then
+    if [[ -f $destination/values.schema.json ]]; then
+      schema=$(cat "$destination/values.schema.json") || return 2
+      has_schema=1
+    elif [[ -f $destination/Chart.yaml ]]; then
+      has_chart=1
+    fi
   elif [[ -f $destination && ( $destination == *.tgz || $destination == *.tar.gz ) ]]; then
     listing=$(tar -tzf "$destination") || return 2
     while IFS= read -r member; do
@@ -112,29 +262,52 @@ chart_supports_handoff_holder() {
       if [[ $member =~ ^(\./)?[^/]+/values\.schema\.json$ ]]; then
         schema=$(tar -xOzf "$destination" -- "$member") || return 2
         has_schema=1
-        break
+      elif [[ $member =~ ^(\./)?[^/]+/Chart\.yaml$ ]]; then
+        has_chart=1
       fi
     done <<< "$listing"
   fi
   if [[ $has_schema == 1 ]]; then
-    local supported
-    supported=$(jq -rs '
-      if length == 1 and (.[0] | type == "object") then
-        if (.[0].properties.governance.properties // {} | has("handoffHolder")) then
-          "top"
-        else
-          ([.[0].properties // {} | to_entries[] | select(.value.properties.governance.properties // {} | has("handoffHolder")) | .key][0] // "none")
-        end
-      else error("expected one chart schema object") end
-    ' <<< "$schema") || return 2
+    supported=$(collect_from_schema_json <<< "$schema") || return 2
     if [[ $supported == top ]]; then
-      handoff_holder_prefix=
+      handoff_holder_prefixes=("")
       return 0
     elif [[ $supported != none ]]; then
-      handoff_holder_prefix="${supported}."
+      while IFS= read -r line; do
+        [[ $line == sub:* ]] && handoff_holder_prefixes+=("${line#sub:}.")
+      done <<< "$supported"
       return 0
     fi
+    if [[ -d $destination && -f $destination/Chart.yaml ]]; then
+      supported=$(inspect_local_dir_deps "$destination") || return 2
+      if [[ -n $supported ]]; then
+        while IFS= read -r line; do
+          [[ $line == sub:* ]] && handoff_holder_prefixes+=("${line#sub:}.")
+        done <<< "$supported"
+        return 0
+      fi
+    elif [[ -n $listing && $has_chart == 1 ]]; then
+      supported=$(inspect_tar_deps "$destination" "$listing") || return 2
+      if [[ -n $supported ]]; then
+        while IFS= read -r line; do
+          [[ $line == sub:* ]] && handoff_holder_prefixes+=("${line#sub:}.")
+        done <<< "$supported"
+        return 0
+      fi
+    fi
     return 1
+  elif [[ $has_chart == 1 ]]; then
+    if [[ -d $destination ]]; then
+      supported=$(inspect_local_dir_deps "$destination") || return 2
+    else
+      supported=$(inspect_tar_deps "$destination" "$listing") || return 2
+    fi
+    if [[ -n $supported ]]; then
+      while IFS= read -r line; do
+        [[ $line == sub:* ]] && handoff_holder_prefixes+=("${line#sub:}.")
+      done <<< "$supported"
+      return 0
+    fi
   fi
 
   while (( $# )); do
@@ -159,21 +332,27 @@ chart_supports_handoff_holder() {
   fi
   values=$("$helm_bin" show values "$destination" ${chart_flags[@]+"${chart_flags[@]}"}) || return 2
   result=$(ruby -ryaml -rdate -e '
-    doc = YAML.safe_load(STDIN.read, permitted_classes: [Date, Time])
+    doc = YAML.safe_load(STDIN.read, permitted_classes: [Date, Time], aliases: true)
     if doc.is_a?(Hash) && doc["governance"].is_a?(Hash) && doc["governance"].key?("handoffHolder")
       puts "top"
     elsif doc.is_a?(Hash)
-      sub = doc.find { |_k, v| v.is_a?(Hash) && v["governance"].is_a?(Hash) && v["governance"].key?("handoffHolder") }
-      puts(sub ? "sub:#{sub[0]}" : "none")
+      subs = doc.select { |_k, v| v.is_a?(Hash) && v["governance"].is_a?(Hash) && v["governance"].key?("handoffHolder") }.keys
+      if subs.empty?
+        puts "none"
+      else
+        subs.each { |k| puts "sub:#{k}" }
+      end
     else
       puts "none"
     end
   ' <<< "$values") || return 2
   if [[ $result == top ]]; then
-    handoff_holder_prefix=
+    handoff_holder_prefixes=("")
     return 0
-  elif [[ $result == sub:* ]]; then
-    handoff_holder_prefix="${result#sub:}."
+  elif [[ $result != none ]]; then
+    while IFS= read -r line; do
+      [[ $line == sub:* ]] && handoff_holder_prefixes+=("${line#sub:}.")
+    done <<< "$result"
     return 0
   fi
   return 1
@@ -183,18 +362,22 @@ if [[ $operation == upgrade ]]; then
   if chart_supports_handoff_holder "$@"; then
     # Helm merges literal values after the other --set variants. Insert them
     # before any `--` option terminator so Helm parses them as flags.
-    holder_key="${handoff_holder_prefix}governance.handoffHolder"
+    holder_args=()
+    for prefix in "${handoff_holder_prefixes[@]}"; do
+      holder_key="${prefix}governance.handoffHolder"
+      holder_args+=(--set-literal "$holder_key=$holder_id" --set-string "$holder_key=$holder_id")
+    done
     injected=()
     inserted=0
     for arg in "$@"; do
       if [[ $inserted == 0 && $arg == -- ]]; then
-        injected+=(--set-literal "$holder_key=$holder_id" --set-string "$holder_key=$holder_id")
+        injected+=("${holder_args[@]}")
         inserted=1
       fi
       injected+=("$arg")
     done
     if [[ $inserted == 0 ]]; then
-      injected+=(--set-literal "$holder_key=$holder_id" --set-string "$holder_key=$holder_id")
+      injected+=("${holder_args[@]}")
     fi
     set -- "${injected[@]}"
   elif [[ $? != 1 ]]; then
@@ -263,6 +446,9 @@ then
 else
   # The server may have created the Lease before the client lost the response.
   for (( attempt=1; attempt<=reconcile_attempts; attempt++ )); do
+    if [[ $interrupted != 0 ]]; then
+      break
+    fi
     if observed_lease=$(get_lease); then
       if reconciled_delete_options=$(lease_delete_options <<< "$observed_lease"); then
         acquired=1
@@ -276,11 +462,20 @@ else
         exit 1
       fi
     fi
-    if (( attempt < reconcile_attempts )); then
-      sleep "$reconcile_interval"
+    if (( attempt < reconcile_attempts )) && [[ $interrupted == 0 ]]; then
+      sleep "$reconcile_interval" &
+      sleep_pid=$!
+      wait "$sleep_pid" || true
+      kill "$sleep_pid" 2>/dev/null || true
+    fi
+    if [[ $interrupted != 0 ]]; then
+      break
     fi
   done
   echo "handoff $operation: could not confirm ownership of Lease '$namespace/$lease' after $reconcile_attempts attempts (context '${target[1]}', holder '$holder_id'). Inspect the Lease and remove it only after confirming its recorded holder has stopped." >&2
+  if [[ $interrupted != 0 ]]; then
+    exit "$interrupted"
+  fi
   exit 1
 fi
 trap 'exit 129' HUP

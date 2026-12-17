@@ -761,3 +761,37 @@ tests:
     asserts:
       - hasDocuments:
           count: 1
+  - it: ignores a sibling busbar alias pod labelled with a different busbar.dev/chart
+    template: statefulset.yaml
+    release: *handoff-release
+    set:
+      governance.enabled: true
+      nameOverride: gw
+    kubernetesProvider:
+      scheme: *handoff-scheme
+      objects:
+        - apiVersion: apps/v1
+          kind: Deployment
+          metadata:
+            name: unrelated
+            namespace: other-namespace
+        - apiVersion: apps/v1
+          kind: StatefulSet
+          metadata:
+            name: unrelated
+            namespace: other-namespace
+        - apiVersion: v1
+          kind: Pod
+          metadata:
+            name: handoff-busbar-a-0
+            namespace: handoff-test
+            labels:
+              busbar.dev/component: workload
+              busbar.dev/chart: busbar-a
+              helm.sh/chart: busbar-0.4.0
+              app.kubernetes.io/managed-by: Helm
+              app.kubernetes.io/instance: handoff
+              app.kubernetes.io/name: busbar-a
+    asserts:
+      - hasDocuments:
+          count: 1

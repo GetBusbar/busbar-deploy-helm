@@ -35,7 +35,12 @@ fi
 sb="$tmp/sandbox"
 mkdir -p "$sb/bin"
 payload="$tmp/payload"
-printf 'not-a-valid-release-binary\n' > "$payload"
+marker="$tmp/executed"
+cat > "$payload" <<SH
+#!/bin/sh
+touch "$marker"
+SH
+chmod +x "$payload"
 cat > "$sb/bin/uname" <<'SH'
 #!/bin/sh
 echo "Linux aarch64"
@@ -51,6 +56,7 @@ done
 cp "$payload" "\$out"
 SH
 chmod +x "$sb/bin/uname" "$sb/bin/curl"
+ln -s /bin/cp "$sb/bin/cp"
 ln -s /usr/bin/wc "$sb/bin/wc"
 ln -s /bin/rm "$sb/bin/rm"
 ln -s /bin/chmod "$sb/bin/chmod"
@@ -65,6 +71,14 @@ sed "s#^PATH=.*#PATH=$sb/bin#" "$script" > "$sb/mirror.sh"
 if env -i HOME="$tmp" TMPDIR="$tmp" CI_JOB_TOKEN=tok CI_API_V4_URL=https://git.invalid/api/v4 \
   sh "$sb/mirror.sh" >"$tmp/out" 2>"$tmp/err"; then
   echo "FAIL: mirror.sh accepted a mismatched checksum" >&2
+  exit 1
+fi
+if [ -e "$marker" ]; then
+  echo "FAIL: mirror.sh executed payload after digest mismatch" >&2
+  exit 1
+fi
+if ! grep -Eiq 'checksum|did not match|FAILED' "$tmp/out" "$tmp/err"; then
+  echo "FAIL: mirror.sh did not fail at checksum step: $(cat "$tmp/err")" >&2
   exit 1
 fi
 echo "mirror.sh tests passed"

@@ -175,11 +175,15 @@ case "$code" in
   200) ;;
   404)
     # Guard against truncating the live index if index.yaml was deleted or misrouted after R2-era charts shipped.
-    if [ "$version" != 0.4.0 ]; then
-      r2_probe=$(status "$base/busbar-0.4.0.tgz") || exit 1
+    prior_tags=$(git -C "$root" tag -l 'chart-v*') || fail "cannot list chart-v* tags"
+    for prior_tag in $prior_tags; do
+      prior_version=${prior_tag#chart-v}
+      [ "$prior_version" = "$version" ] && continue
+      printf '%s\n' "$prior_version" | grep -Eq '^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$' || continue
+      r2_probe=$(status "$base/busbar-$prior_version.tgz") || exit 1
       [ "$r2_probe" = 404 ] \
-        || fail "refusing backfill: $base/index.yaml returned 404 but R2-era archive busbar-0.4.0.tgz returned HTTP $r2_probe"
-    fi
+        || fail "refusing backfill: $base/index.yaml returned 404 but R2-era archive busbar-$prior_version.tgz returned HTTP $r2_probe"
+    done
     # First publish: backfill the GitHub-hosted charts (digest-checked) and carry their entries over.
     rm -f "$out/old/index.yaml"
     awk '

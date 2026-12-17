@@ -60,6 +60,8 @@ if ! live=$(jq -er --arg name "$app_name" '
   | map(
       (.metadata.labels // {}) as $labels
       | (($labels["helm.sh/chart"] // "") | test("^busbar-v?[0-9]")) as $is_busbar_chart
+      | ($labels["busbar.dev/chart"] // "") as $pod_chart
+      | ($pod_chart == "" or $pod_chart == $name) as $matches_chart
       | if (.metadata.name | type) != "string" then error("expected a resource name")
       elif .kind == "Deployment" or .kind == "StatefulSet" then
         select($labels["app.kubernetes.io/name"] == $name or $is_busbar_chart)
@@ -69,8 +71,13 @@ if ! live=$(jq -er --arg name "$app_name" '
           $labels["app.kubernetes.io/component"] != "test"
           and (
             $labels["app.kubernetes.io/name"] == $name
-            or $labels["busbar.dev/component"] == "workload"
-            or $is_busbar_chart
+            or (
+              $matches_chart
+              and (
+                $labels["busbar.dev/component"] == "workload"
+                or $is_busbar_chart
+              )
+            )
           )
         )
         | "Pod/\(.metadata.name)"
