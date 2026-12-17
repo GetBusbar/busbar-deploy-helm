@@ -297,7 +297,7 @@ fn real_install_proof_remains() {
 #[test]
 fn protected_chart_publish_runs_the_publisher() {
     let body = job_body(&ci_text(), "chart-publish");
-    let command = "- sh scripts/ci/publish_chart.sh";
+    let command = "- /bin/sh scripts/ci/publish_chart.sh";
     assert!(body.lines().any(|line| line.trim() == command));
 }
 
@@ -392,8 +392,12 @@ exit 0
             );
         }
         assert!(
-            calls.contains("helm test t-default --timeout 3m --logs"),
+            calls.contains("helm test t-default --timeout 3m"),
             "{calls}"
+        );
+        assert!(
+            !calls.contains("--logs"),
+            "helm test must not pass --logs: {calls}"
         );
         if fail_helm == "yes" {
             assert!(!calls.contains("helm uninstall"), "{calls}");
