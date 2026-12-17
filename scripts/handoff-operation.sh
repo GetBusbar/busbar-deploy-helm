@@ -7,7 +7,7 @@ script_dir=$(dirname "$0")
 usage() {
   local destination='<chart>'
   [[ $operation != rollback ]] || destination='<revision>'
-  echo "Usage: handoff-$operation.sh --kube-context <context> [--kubeconfig <path>] <namespace> <release-name> $destination [extra helm $operation args...]" >&2
+  echo "Usage: handoff-$operation.sh --kube-context <context> [--kubeconfig <path>] [--name <chart-name>] <namespace> <release-name> $destination [extra helm $operation args...]" >&2
   exit 2
 }
 
@@ -21,6 +21,12 @@ if [[ ${1:-} == --kubeconfig ]]; then
   [[ -n ${2:-} && $2 != --* ]] || usage
   target+=(--kubeconfig "$2")
   kube_args+=(--kubeconfig "$2")
+  shift 2
+fi
+app_name=
+if [[ ${1:-} == --name ]]; then
+  [[ -n ${2:-} && $2 != --* ]] || usage
+  app_name=$2
   shift 2
 fi
 [[ $# -ge 3 && -n $3 && $3 != -* ]] || usage
@@ -55,6 +61,10 @@ if [[ -n ${HELM_KUBEAPISERVER:-} ]]; then
 fi
 
 export LC_ALL=C
+if [[ -n $app_name ]] && ! [[ ${#app_name} -le 63 && $app_name =~ ^[A-Za-z0-9]([-A-Za-z0-9_.]*[A-Za-z0-9])?$ ]]; then
+  echo "handoff $operation: invalid chart name '$app_name'" >&2
+  exit 2
+fi
 label='[a-z0-9]([a-z0-9-]*[a-z0-9])?'
 if ! [[ ${#namespace} -le 63 && $namespace =~ ^$label$ && ${#release} -le 53 && $release =~ ^$label(\.$label)*$ ]]; then
   echo "handoff $operation: invalid namespace '$namespace' or release name '$release'" >&2
@@ -246,5 +256,9 @@ if [[ $interrupted != 0 ]]; then
   exit "$interrupted"
 fi
 
-"$script_dir/handoff-preflight.sh" "${target[@]}" "$namespace" "$release"
+preflight_args=("${target[@]}")
+if [[ -n $app_name ]]; then
+  preflight_args+=(--name "$app_name")
+fi
+"$script_dir/handoff-preflight.sh" "${preflight_args[@]}" "$namespace" "$release"
 "$helm_bin" "$operation" "$release" "$destination" --namespace "$namespace" "${target[@]}" "$@"

@@ -118,7 +118,7 @@ fn numeric_comparison_not_lexical() {
 fn release_advances() {
     let (out, after) = run_file(
         "release",
-        "version: 0.3.0\nappVersion: \"1.6.0-rc.1\"\n",
+        "version: 0.3.0\nappVersion: \"1.6.0-rc.1\"\nannotations:\n  artifacthub.io/images: |\n    - name: busbar\n      image: getbusbar/busbar:1.6.0-rc.1\n",
         "1.6.0",
     );
     assert_eq!(out.status, 0);
@@ -130,7 +130,7 @@ fn release_advances() {
 fn rc_numbers_numeric() {
     let (out, after) = run_file(
         "rcnum",
-        "version: 0.3.0\nappVersion: \"1.6.0-rc.9\"\n",
+        "version: 0.3.0\nappVersion: \"1.6.0-rc.9\"\nannotations:\n  artifacthub.io/images: |\n    - name: busbar\n      image: getbusbar/busbar:1.6.0-rc.9\n",
         "1.6.0-rc.10",
     );
     assert_eq!(out.status, 0);
@@ -190,14 +190,11 @@ fn artifacthub_image_rewritten() {
 }
 
 #[test]
-fn artifacthub_missing_warns() {
-    let (out, after) = run_file(
-        "ahubmissing",
-        "version: 0.3.0\nappVersion: \"1.6.0\"\n",
-        "1.6.1",
-    );
-    assert_eq!(out.status, 0);
-    assert!(after.contains("appVersion: \"1.6.1\""), "{after}");
+fn artifacthub_missing_refused_without_writing() {
+    let before = "version: 0.3.0\nappVersion: \"1.6.0\"\n";
+    let (out, after) = run_file("ahubmissing", before, "1.6.1");
+    assert_ne!(out.status, 0);
+    assert_eq!(after, before);
     assert!(
         out.stderr.contains("artifacthub.io/images"),
         "{}",
@@ -222,7 +219,7 @@ fn malformed_candidates_refused_and_not_written() {
 
 #[test]
 fn newer_tags_must_follow_oci_grammar() {
-    let before = "version: 0.3.0\nappVersion: \"1.6.0\"\n";
+    let before = "version: 0.3.0\nappVersion: \"1.6.0\"\nannotations:\n  artifacthub.io/images: |\n    - name: busbar\n      image: getbusbar/busbar:1.6.0\n";
     let oversized = format!("1.6.1-{}", "a".repeat(123));
     for candidate in ["1.6.1+build.7", oversized.as_str()] {
         let (out, after) = run_file("invalidtag", before, candidate);
@@ -263,7 +260,7 @@ fn unix_paths_may_have_non_unicode_bytes_but_versions_may_not() {
     let dir = std::env::temp_dir().join(format!("bump-path-test-{}", std::process::id()));
     fs::create_dir_all(&dir).unwrap();
     let path = dir.join(&invalid);
-    let before = "version: 0.3.0\nappVersion: \"1.6.0\"\n";
+    let before = "version: 0.3.0\nappVersion: \"1.6.0\"\nannotations:\n  artifacthub.io/images: |\n    - name: busbar\n      image: getbusbar/busbar:1.6.0\n";
     let created = fs::write(&path, before).is_ok();
     let malformed = Command::new(env!("CARGO_BIN_EXE_bump-chart"))
         .arg(&path)
@@ -403,7 +400,7 @@ fn unquoted_app_version_refused() {
 
 #[test]
 fn only_the_top_level_version_is_bumped() {
-    let before = "apiVersion: v2\nversion: 1.2.9\nappVersion: \"1.6.0\"\ndependencies:\n  - name: x\n    version: 9.9.9\n";
+    let before = "apiVersion: v2\nversion: 1.2.9\nappVersion: \"1.6.0\"\nannotations:\n  artifacthub.io/images: |\n    - name: busbar\n      image: getbusbar/busbar:1.6.0\ndependencies:\n  - name: x\n    version: 9.9.9\n";
     let (out, after) = run_file("toplevel", before, "1.7.0");
     assert_eq!(out.status, 0);
     assert!(after.contains("\nversion: 1.2.10\n"), "{after}");

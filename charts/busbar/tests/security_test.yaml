@@ -39,19 +39,17 @@ tests:
       - equal:
           path: spec.template.spec.containers[0].securityContext.capabilities.drop
           value: [ALL]
-  - it: never renders admin_insecure, even when the removed adminInsecure value is set
+  - it: rejects the removed adminInsecure value at schema validation
     template: configmap.yaml
     set:
       adminInsecure: true
     asserts:
-      - notMatchRegex:
-          path: data["config.yaml"]
-          pattern: admin_insecure
-  - it: refuses an exposed admin plane without mTLS (adminInsecure is no waiver)
+      - failedTemplate:
+          errorPattern: additional properties 'adminInsecure' not allowed
+  - it: refuses an exposed admin plane without mTLS
     template: deployment.yaml
     set:
       service.admin.enabled: true
-      adminInsecure: true
     asserts:
       - failedTemplate:
           errorPattern: busbar 1.6.0 has no insecure waiver

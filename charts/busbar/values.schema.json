@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft-07/schema#",
   "title": "busbar Helm chart values",
   "type": "object",
-  "additionalProperties": true,
+  "additionalProperties": false,
   "definitions": {
     "serviceNameOverride": { "type": "string", "maxLength": 63, "pattern": "^([a-z]([-a-z0-9]*[a-z0-9])?)?$" }
   },
@@ -64,9 +64,11 @@
         "sizeLimit": { "type": "string", "minLength": 1 }
       }
     },
+    "global": { "type": "object" },
     "nodeSelector": { "type": "object" },
     "tolerations": { "type": "array" },
     "affinity": { "type": "object" },
+    "topologySpreadConstraints": { "type": "array" },
     "extraVolumes": {
       "type": "array",
       "items": {
@@ -101,7 +103,10 @@
       "type": "object",
       "additionalProperties": false,
       "properties": {
-        "mode": { "type": "string", "enum": ["locked", "none"] }
+        "mode": {
+          "type": "string",
+          "description": "Config mutability mode: \"locked\" or \"none\" (\"overlay\" was removed in busbar 1.6; handled by template validation with migration guidance)."
+        }
       }
     },
     "providersCatalog": { "type": "object" },

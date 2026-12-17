@@ -239,3 +239,43 @@ tests:
     asserts:
       - isKind:
           of: HorizontalPodAutoscaler
+  - it: rejects unknown top-level chart keys via schema
+    template: deployment.yaml
+    set:
+      networkpolicy.enabled: true
+    asserts:
+      - failedTemplate:
+          errorPattern: additional properties 'networkpolicy' not allowed
+  - it: rejects preStopSleepSeconds greater than or equal to terminationGracePeriodSeconds
+    template: deployment.yaml
+    set:
+      preStopSleepSeconds: 60
+      terminationGracePeriodSeconds: 60
+    asserts:
+      - failedTemplate:
+          errorPattern: preStopSleepSeconds \(60\) must be less than terminationGracePeriodSeconds \(60\)
+  - it: renders topologySpreadConstraints on the Deployment pod spec
+    template: deployment.yaml
+    set:
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: topology.kubernetes.io/zone
+          whenUnsatisfiable: DoNotSchedule
+    asserts:
+      - equal:
+          path: spec.template.spec.topologySpreadConstraints[0].topologyKey
+          value: topology.kubernetes.io/zone
+  - it: rejects enabled ingress without tls when plaintext is not accepted
+    template: ingress.yaml
+    set:
+      dataTLS.acceptPlaintext: false
+      dataTLS.enabled: true
+      dataTLS.existingSecret: data-tls
+      ingress.enabled: true
+      ingress.hosts:
+        - host: gw.example.com
+          paths:
+            - path: /
+    asserts:
+      - failedTemplate:
+          errorPattern: ingress\.enabled=true requires ingress\.tls

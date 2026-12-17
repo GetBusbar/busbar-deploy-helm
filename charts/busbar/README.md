@@ -366,6 +366,7 @@ networkPolicy:
 |---|---|---|
 | `image.repository` | Image repository | `getbusbar/busbar` |
 | `image.tag` | Image tag (falls back to `.Chart.AppVersion`) | `""` |
+| `image.digest` | Optional OCI image digest (`sha256:...` or `@sha256:...`) pinned instead of tag | `""` |
 | `image.pullPolicy` | Image pull policy | `IfNotPresent` |
 | `imagePullSecrets` | Pull secrets for private registries | `[]` |
 | `nameOverride` | Override the chart name | `""` |
@@ -379,12 +380,20 @@ networkPolicy:
 | `podSecurityContext` | Pod security context | hardened (non-root, RuntimeDefault) |
 | `securityContext` | Container security context | hardened (RO rootfs, drop ALL) |
 | `resources` | Resource requests/limits | see values.yaml |
+| `terminationGracePeriodSeconds` | Pod graceful termination period in seconds for draining in-flight streams | `60` |
+| `preStopSleepSeconds` | PreStop native sleep duration in seconds on Kubernetes >= 1.30 (must be `< terminationGracePeriodSeconds`) | `5` |
+| `tmpVolume.sizeLimit` | Size limit on the writable `/tmp` `emptyDir` volume | `256Mi` |
+| `startupProbe.periodSeconds` | Startup probe check interval in seconds | `5` |
+| `startupProbe.timeoutSeconds` | Startup probe request timeout in seconds | `1` |
+| `startupProbe.conditionalRecordsPlanes` | Number of planes using conditional record loading (expands startup budget) | `0` |
+| `startupProbe.extraBudgetSeconds` | Additional startup probe budget in seconds | `0` |
 | `nodeSelector` | Node selector | `{}` |
 | `tolerations` | Tolerations | `[]` |
 | `affinity` | Affinity | `{}` |
+| `topologySpreadConstraints` | Topology spread constraints across zones or nodes | `[]` |
 | `extraVolumes` | Additional pod volumes (e.g. signed 1.6.0 plugins or writable `plugins.fetch` cache) | `[]` |
 | `extraVolumeMounts` | Additional mounts on the `busbar` container (paired with `extraVolumes`) | `[]` |
-| `config` | **Required.** Structured map rendered to `config.yaml` (chart manages `listen`, `admin_listen`, `tls`, and `admin_tls` when `adminTLS.enabled`; setting a managed key here fails the render) | `{}` (fails the render) |
+| `config` | **Required.** Structured map rendered to `config.yaml` (chart manages `config_version`, `listen`, `admin_listen`, `tls`, and `admin_tls` when `adminTLS.enabled`; setting a managed key here fails the render) | `{}` (fails the render) |
 | `configMutability.mode` | `locked` / `none` (see [Config mutability](#config-mutability)) | `locked` |
 | `providersCatalog` | Optional map rendered to `providers.yaml` (else the image's catalog is used) | `{}` |
 | `existingConfigMap` | Use an existing ConfigMap instead of rendering config | `""` |
@@ -397,6 +406,7 @@ networkPolicy:
 | `governance.store.module` | `store:` module. Non-`memory` needs a signed store plugin you supply | `memory` |
 | `governance.dbPath` | Governance DB path (`store.settings.db_path`, non-`memory` only) | `/var/lib/busbar/governance.db` |
 | `governance.workloadPaused` | Remove workload controllers during a staged handoff | `false` |
+| `governance.handoffHolder` | Lease holder identity injected by `handoff-upgrade.sh` during a staged mode handoff | `""` |
 | `governance.statefulSetNameOverride` | Preserve an existing StatefulSet name and PVC identity | `""` |
 | `governance.persistence.mountPath` | PVC mount path, defaults to the directory of `governance.dbPath` | `""` |
 | `governance.persistence.size` | Governance PVC size | `1Gi` |

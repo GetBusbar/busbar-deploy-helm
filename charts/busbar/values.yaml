@@ -109,6 +109,8 @@ nodeSelector: {}
 tolerations: []
 # -- Affinity rules for pod scheduling.
 affinity: {}
+# -- Topology spread constraints for pod scheduling across zones or nodes.
+topologySpreadConstraints: []
 
 # -- Additional volumes to add to the busbar pod (e.g. a PVC, Secret, ConfigMap,
 # or emptyDir for signed 1.6.0 plugins or `plugins.fetch` downloads when
