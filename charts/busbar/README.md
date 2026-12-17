@@ -15,8 +15,12 @@ guard — see [Admin plane](#admin-plane) below.
 
 ## Installing
 
+> **Repository availability:** `https://getbusbar.com/helm` is populated on the first `chart-v0.4.0+` (Busbar `1.6.0`) publish. Until then, `https://getbusbar.github.io/busbar-deploy-helm` serves the `0.2.10` (`1.5.5`) chart, or install directly from a local checkout of `charts/busbar`. Chart `.tgz` archives are SHA-256 indexed in `index.yaml` and are not currently Helm `.prov` signed.
+
 ```console
-helm repo add busbar https://getbusbar.com/helm
+helm repo add busbar https://getbusbar.github.io/busbar-deploy-helm
+# Once chart-v0.4.0 (Busbar 1.6.0) is published:
+# helm repo add busbar https://getbusbar.com/helm
 helm repo update
 helm install my-busbar busbar/busbar -f my-values.yaml
 ```
