@@ -50,6 +50,7 @@ metadata=$(yaml_json < "$root/charts/busbar/Chart.yaml") || fail "cannot parse c
 chart_version=$(printf '%s\n' "$metadata" | jq -er '.version | strings') \
   || fail "cannot read version from charts/busbar/Chart.yaml"
 [ "$chart_version" = "$version" ] || fail "refusing: tag says $version but charts/busbar/Chart.yaml says '$chart_version'"
+command -v helm >/dev/null 2>&1 || fail "helm is required to package the chart"
 
 remote=${PUBLISH_REMOTE:-origin}
 if [ -n "${CI_JOB_TOKEN:-}" ]; then
@@ -72,8 +73,10 @@ upload=${HELM_UPLOAD_URL:-https://getbusbar.com/download-upload/helm}
 curl=${CURL:-curl}
 verify_image=${VERIFY_IMAGE_BIN:-"$root/scripts/ci/verify-image.sh"}
 
-out=$(mktemp -d)
+out=$(mktemp -d "${TMPDIR:-/tmp}/chart-tools.${CI_JOB_ID:-local}.publish.XXXXXX")
+chmod 700 "$out"
 trap 'rm -rf "$out"' EXIT
+trap 'exit 1' INT TERM HUP
 # The bearer token goes in a header file, never in argv.
 printf 'Authorization: Bearer %s\n' "$BUSBAR_DL_TOKEN" > "$out/auth"
 chmod 600 "$out/auth"

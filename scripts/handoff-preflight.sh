@@ -50,7 +50,7 @@ for tool in jq "$KUBECTL"; do
   fi
 done
 if ! resources=$("$KUBECTL" "${kube_args[@]}" --namespace "$namespace" "--request-timeout=$request_timeout" get deployments,statefulsets,pods \
-  --selector "app.kubernetes.io/instance=$release,app.kubernetes.io/name=$app_name" --output json); then
+  --selector "app.kubernetes.io/instance=$release" --output json); then
   echo "handoff preflight: kubectl could not verify '$release' in namespace '$namespace' in context '$kube_context'" >&2
   exit 1
 fi
@@ -58,10 +58,21 @@ if ! live=$(jq -er --arg name "$app_name" '
   .items
   | if type != "array" then error("expected a resource list") else . end
   | map(
-      if (.metadata.name | type) != "string" then error("expected a resource name")
-      elif .kind == "Deployment" or .kind == "StatefulSet" then "\(.kind)/\(.metadata.name)"
+      (.metadata.labels // {}) as $labels
+      | (($labels["helm.sh/chart"] // "") | test("^busbar-v?[0-9]")) as $is_busbar_chart
+      | if (.metadata.name | type) != "string" then error("expected a resource name")
+      elif .kind == "Deployment" or .kind == "StatefulSet" then
+        select($labels["app.kubernetes.io/name"] == $name or $is_busbar_chart)
+        | "\(.kind)/\(.metadata.name)"
       elif .kind == "Pod" then
-        select((.metadata.labels // {})["app.kubernetes.io/name"] == $name)
+        select(
+          $labels["app.kubernetes.io/component"] != "test"
+          and (
+            $labels["app.kubernetes.io/name"] == $name
+            or $labels["busbar.dev/component"] == "workload"
+            or $is_busbar_chart
+          )
+        )
         | "Pod/\(.metadata.name)"
       else error("unexpected resource kind") end
     )

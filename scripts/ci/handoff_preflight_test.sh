@@ -25,7 +25,7 @@ fi
 shift 3
 [[ $# -eq 6 && $1 == get &&
    $2 == deployments,statefulsets,pods && $3 == --selector &&
-   $4 == "app.kubernetes.io/instance=team.prod,app.kubernetes.io/name=${EXPECTED_NAME:-busbar}" &&
+   $4 == "app.kubernetes.io/instance=team.prod" &&
    $5 == --output && $6 == json ]] || exit 2
 if [[ ${KUBECTL_ERROR:-0} == 1 ]]; then
   echo 'forbidden' >&2
@@ -53,8 +53,8 @@ expect_blocked() {
   done
 }
 
-deployment='{"kind":"Deployment","metadata":{"name":"old-deployment"}}'
-statefulset='{"kind":"StatefulSet","metadata":{"name":"old-statefulset"}}'
+deployment='{"kind":"Deployment","metadata":{"name":"old-deployment","labels":{"app.kubernetes.io/instance":"team.prod","app.kubernetes.io/name":"busbar"}}}'
+statefulset='{"kind":"StatefulSet","metadata":{"name":"old-statefulset","labels":{"app.kubernetes.io/instance":"team.prod","app.kubernetes.io/name":"busbar"}}}'
 workload_pod() {
   printf '{"kind":"Pod","metadata":{"name":"%s"%s,"labels":{"app.kubernetes.io/instance":"team.prod","app.kubernetes.io/name":"busbar"}},"status":{"phase":"%s"}}' "$1" "$2" "$3"
 }
@@ -83,8 +83,17 @@ printf '%s\n' '{"items":[{"kind":"Pod","metadata":{"name":"team.prod-redis-0","l
 printf '{"items":[%s]}\n' "$(workload_pod renamed '' Running | sed 's/"busbar"/"custom"/')" > "$FIXTURE"
 "$preflight" "${target[@]}" handoff-test team.prod
 preflight_args+=(--name custom)
-EXPECTED_NAME=custom expect_blocked Pod/renamed
+expect_blocked Pod/renamed
 preflight_args=("${target[@]}")
+# A renamed StatefulSet or workload Pod carrying helm.sh/chart: busbar-<ver> or busbar.dev/component: workload
+# still blocks even when --name is omitted (e.g. rollback across a nameOverride change), while the Helm test pod
+# and sibling subcharts named busbar-* do not.
+printf '%s\n' '{"items":[{"kind":"StatefulSet","metadata":{"name":"gw-sts","labels":{"app.kubernetes.io/instance":"team.prod","app.kubernetes.io/name":"gw","helm.sh/chart":"busbar-0.4.0"}}}]}' > "$FIXTURE"
+expect_blocked StatefulSet/gw-sts
+printf '%s\n' '{"items":[{"kind":"Pod","metadata":{"name":"gw-sts-0","labels":{"app.kubernetes.io/instance":"team.prod","app.kubernetes.io/name":"gw","busbar.dev/component":"workload"}}}]}' > "$FIXTURE"
+expect_blocked Pod/gw-sts-0
+printf '%s\n' '{"items":[{"kind":"Pod","metadata":{"name":"team.prod-busbar-test-connection","labels":{"app.kubernetes.io/instance":"team.prod","app.kubernetes.io/component":"test","helm.sh/chart":"busbar-0.4.0"}}},{"kind":"Deployment","metadata":{"name":"team.prod-busbar-ui","labels":{"app.kubernetes.io/instance":"team.prod","app.kubernetes.io/name":"busbar-ui","helm.sh/chart":"busbar-ui-1.0.0"}}},{"kind":"Pod","metadata":{"name":"team.prod-busbar-ui-0","labels":{"app.kubernetes.io/instance":"team.prod","app.kubernetes.io/name":"busbar-ui","helm.sh/chart":"busbar-ui-1.0.0"}}}]}' > "$FIXTURE"
+"$preflight" "${target[@]}" handoff-test team.prod
 printf '%s\n' '{"items":[]}' > "$FIXTURE"
 "$preflight" "${target[@]}" handoff-test team.prod
 KUBECTL_REQUEST_TIMEOUT=2m EXPECTED_REQUEST_TIMEOUT=2m "$preflight" "${target[@]}" handoff-test team.prod

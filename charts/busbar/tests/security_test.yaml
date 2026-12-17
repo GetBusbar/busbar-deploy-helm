@@ -98,6 +98,9 @@ tests:
           path: spec.template.spec.containers[0].lifecycle
   - it: allows customizing terminationGracePeriodSeconds and disabling preStop sleep
     template: deployment.yaml
+    capabilities:
+      majorVersion: "1"
+      minorVersion: "30"
     set:
       terminationGracePeriodSeconds: 120
       preStopSleepSeconds: 0
