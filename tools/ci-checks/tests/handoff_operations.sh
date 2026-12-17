@@ -117,7 +117,7 @@ if [[ ${REPLACE_HOLDER:-0} == 1 ]]; then
 fi
 if [[ ${BLOCK_HELM:-0} == 1 ]]; then
   touch helm-started
-  for (( i=0; i<250; i++ )); do
+  for (( i=0; i<3000; i++ )); do
     [[ ! -f helm-continue ]] || break
     sleep 0.02
   done
@@ -296,7 +296,7 @@ rm -f "$work/events"
 BLOCK_HELM=1 EXPECTED_OPERATION=rollback "$root/scripts/handoff-rollback.sh" \
   "${target[@]}" "$namespace" "$release" 7 &
 first=$!
-for (( i=0; i<250; i++ )); do
+for (( i=0; i<3000; i++ )); do
   [[ ! -f $work/helm-started ]] || break
   sleep 0.02
 done

@@ -368,7 +368,8 @@ failureThreshold: {{ add 1 (div (add $budget (sub $period 1)) $period) }}
 {{- range $kind := list "Deployment" "StatefulSet" -}}
 {{- range (lookup "apps/v1" $kind $.Release.Namespace "").items -}}
 {{- $labels := .metadata.labels | default dict -}}
-{{- if and (eq (get $labels "app.kubernetes.io/instance") $.Release.Name) (eq (get $labels "app.kubernetes.io/name") $appName) (or (ne $kind $targetKind) (ne .metadata.name $targetName)) -}}
+{{- $isBusbar := or (eq (get $labels "app.kubernetes.io/name") $appName) (hasPrefix "busbar-" (get $labels "helm.sh/chart" | default "")) -}}
+{{- if and (eq (get $labels "app.kubernetes.io/instance") $.Release.Name) $isBusbar (or (ne $kind $targetKind) (ne .metadata.name $targetName)) -}}
 {{- $reason := ternary "governance mode switch" "workload rename" (ne $kind $targetKind) -}}
 {{- fail (printf "%s requires governance.workloadPaused=true in the outgoing mode and deletion of the outgoing %s %s and its pods before continuing" $reason $kind .metadata.name) -}}
 {{- end -}}
@@ -380,8 +381,9 @@ failureThreshold: {{ add 1 (div (add $budget (sub $period 1)) $period) }}
 {{- if not (and .Release.IsUpgrade (eq (get $targetLabels "app.kubernetes.io/instance") .Release.Name) (eq (get $targetLabels "app.kubernetes.io/name") $appName) (not (get $targetMetadata "deletionTimestamp"))) -}}
 {{- range (lookup "v1" "Pod" .Release.Namespace "").items -}}
 {{- $labels := .metadata.labels | default dict -}}
-{{- /* Existing workload pods carry both selector labels. The Helm test pod carries only the instance label, and a sibling subchart in the same release carries a different name. */ -}}
-{{- if and (eq (get $labels "app.kubernetes.io/instance") $.Release.Name) (eq (get $labels "app.kubernetes.io/name") $appName) -}}
+{{- /* Existing workload pods carry the instance label plus either the current app name or a busbar-* chart label (catching nameOverride renames while ignoring sibling subcharts and the Helm test pod). */ -}}
+{{- $isBusbarPod := or (eq (get $labels "app.kubernetes.io/name") $appName) (hasPrefix "busbar-" (get $labels "helm.sh/chart" | default "")) -}}
+{{- if and (eq (get $labels "app.kubernetes.io/instance") $.Release.Name) $isBusbarPod -}}
 {{- fail (printf "workload handoff requires deletion of outgoing pod %s before continuing" .metadata.name) -}}
 {{- end -}}
 {{- end -}}
