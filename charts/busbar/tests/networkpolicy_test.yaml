@@ -27,3 +27,8 @@ tests:
       - equal:
           path: spec.ingress[0].ports[0].port
           value: 8081
+      - equal:
+          path: spec.ingress[1].ports[0].port
+          value: 8080
+      - notExists:
+          path: spec.ingress[1].from

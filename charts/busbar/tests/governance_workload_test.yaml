@@ -487,6 +487,31 @@ tests:
     asserts:
       - failedTemplate:
           errorPattern: workload rename requires governance.workloadPaused=true.*StatefulSet old-name
+  - it: blocks a live governance nameOverride rename while the outgoing StatefulSet still exists
+    template: statefulset.yaml
+    release: *handoff-release
+    set:
+      nameOverride: gw
+    kubernetesProvider:
+      scheme: *handoff-scheme
+      objects:
+        - apiVersion: apps/v1
+          kind: Deployment
+          metadata:
+            name: unrelated
+            namespace: other-namespace
+        - apiVersion: apps/v1
+          kind: StatefulSet
+          metadata:
+            name: handoff-busbar
+            namespace: handoff-test
+            labels:
+              app.kubernetes.io/instance: handoff
+              app.kubernetes.io/name: busbar
+              helm.sh/chart: busbar-0.4.0
+    asserts:
+      - failedTemplate:
+          errorPattern: workload rename requires governance.workloadPaused=true.*StatefulSet handoff-busbar
   - it: blocks a live install while an outgoing governance pod is terminating
     template: statefulset.yaml
     release: &handoff-install

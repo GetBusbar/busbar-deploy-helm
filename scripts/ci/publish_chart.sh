@@ -171,6 +171,10 @@ fi
 case "$code" in
   200) ;;
   404)
+    # Guard against truncating the live index if index.yaml was deleted or misrouted after R2-era charts shipped.
+    r2_probe=$(status "$base/busbar-0.3.0.tgz") || exit 1
+    [ "$r2_probe" = 404 ] \
+      || fail "refusing backfill: $base/index.yaml returned 404 but R2-era archive busbar-0.3.0.tgz returned HTTP $r2_probe"
     # First publish: backfill the GitHub-hosted charts (digest-checked) and carry their entries over.
     rm -f "$out/old/index.yaml"
     awk '

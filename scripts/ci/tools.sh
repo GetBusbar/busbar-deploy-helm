@@ -6,9 +6,11 @@
 set -eu
 case "$(uname -s)" in
   Darwin) os=darwin; helm_sha=31513e1193da4eb4ae042eb5f98ef9aca7890cfa136f4707c8d4f70e2115bef6
-    sha256_check() { shasum -a 256 -c -; } ;;
+    sha256_check() { /usr/bin/shasum -a 256 -c -; }
+    curl_bin=/usr/bin/curl ;;
   *) os=linux; helm_sha=440cf7add0aee27ebc93fada965523c1dc2e0ab340d4348da2215737fc0d76ad
-    sha256_check() { sha256sum -c -; } ;;
+    sha256_check() { sha256sum -c -; }
+    curl_bin=curl ;;
 esac
 # Per-job dir: never a path another job (e.g. an unprotected branch job on the same host) wrote. The job's
 # after_script (*tools_cleanup) removes it by its job-id-scoped name.
@@ -16,7 +18,7 @@ chart_tools="$(mktemp -d "${TMPDIR:-/tmp}/chart-tools.$CI_JOB_ID.XXXXXX")"
 export chart_tools
 # fetch_verified URL SHA256 DEST: download URL to DEST and check it against the pinned SHA256.
 fetch_verified() {
-  curl --disable --connect-timeout 10 --max-time 120 --fail --silent --show-error --location "$1" -o "$3"
+  "$curl_bin" --disable --connect-timeout 10 --max-time 120 --fail --silent --show-error --location "$1" -o "$3"
   printf '%s  %s\n' "$2" "$3" | sha256_check
 }
 fetch_verified "https://get.helm.sh/helm-v3.19.0-$os-arm64.tar.gz" "$helm_sha" "$chart_tools/helm.tar.gz"
