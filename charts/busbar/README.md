@@ -178,12 +178,14 @@ before creating the Lease. It reads the local schema when available, using
 
 On a live, unpaused install or upgrade, the chart rejects rendering if any outgoing
 controller carries the release's selector labels, even if its name differs from
-the incoming values. A Helm-managed controller or workload pod of this chart
-for the same release (`helm.sh/chart: busbar-<version>` or
-`busbar.dev/component: workload`, excluding the Helm test pod) also counts, so
-a `nameOverride` change that moves the `app.kubernetes.io/name` label is still
-caught as a rename even after the outgoing controller is deleted. It then
-checks the target controller by name and ownership.
+the incoming values. A Helm-managed controller of this chart for the same release
+(`helm.sh/chart: busbar-<version>`) also counts, so a `nameOverride` change that moves
+the `app.kubernetes.io/name` label is still caught as a rename. Workload pods carry
+`busbar.dev/component: workload` alongside the selector labels (without a versioned
+`helm.sh/chart` label so chart upgrades do not restart pods), so for pods created by
+this chart version or later a `nameOverride` rename is still caught even after the
+outgoing controller is deleted; for pods from older chart versions, confirm outgoing
+pod deletion in step 2 before renaming. It then checks the target controller by name and ownership.
 The Helm identity needs `list` on `deployments`, `statefulsets`, and `pods` in the
 release namespace, plus `get` on `deployments` and `statefulsets` for the target lookup.
 A live install, or an upgrade without an active, owned target controller, rejects

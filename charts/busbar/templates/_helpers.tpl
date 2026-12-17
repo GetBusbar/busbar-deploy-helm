@@ -390,8 +390,7 @@ failureThreshold: {{ add 1 (div (add $budget (sub $period 1)) $period) }}
 {{- $sameName := eq (get $labels "app.kubernetes.io/name") $appName -}}
 {{- $isTestPod := eq (get $labels "app.kubernetes.io/component") "test" -}}
 {{- $isWorkloadPod := eq (get $labels "busbar.dev/component") "workload" -}}
-{{- $thisChart := and (not $isTestPod) (eq (get $labels "app.kubernetes.io/managed-by") "Helm") (regexMatch $chartPattern (get $labels "helm.sh/chart" | default "")) -}}
-{{- if and (eq (get $labels "app.kubernetes.io/instance") $.Release.Name) (or $sameName $isWorkloadPod $thisChart) -}}
+{{- if and (not $isTestPod) (eq (get $labels "app.kubernetes.io/instance") $.Release.Name) (or $sameName $isWorkloadPod) -}}
 {{- fail (printf "workload handoff requires deletion of outgoing pod %s before continuing" .metadata.name) -}}
 {{- end -}}
 {{- end -}}
