@@ -138,6 +138,10 @@ chart_supports_handoff_holder() {
         fi ;;
     esac
   done
+  if ! command -v ruby >/dev/null 2>&1; then
+    echo "handoff $operation: required tool 'ruby' not found on PATH (needed to inspect remote chart values)" >&2
+    exit 1
+  fi
   values=$("$helm_bin" show values "$destination" ${chart_flags[@]+"${chart_flags[@]}"}) || return 2
   result=$(ruby -ryaml -rdate -e '
     doc = YAML.safe_load(STDIN.read, permitted_classes: [Date, Time])

@@ -16,6 +16,18 @@
 # HELM_REPO_URL, HELM_UPLOAD_URL, CURL and VERIFY_IMAGE_BIN support the test harness.
 set -eu
 
+# In CI (outside local harness overrides), lock PATH to the per-job verified tools dir plus
+# read-only system directories so an unprotected job on the same host cannot shadow curl/ruby/git.
+if [ -n "${CI:-}" ] && [ -z "${HELM_REPO_URL:-}" ] && [ -z "${CURL:-}" ]; then
+  _sys_path="/usr/bin:/bin:/usr/sbin:/sbin"
+  if [ -n "${chart_tools:-}" ]; then
+    PATH="$chart_tools/darwin-arm64:$chart_tools/linux-arm64:$_sys_path"
+  else
+    PATH="$_sys_path"
+  fi
+  export PATH
+fi
+
 fail() { echo "publish_chart: $*" >&2; exit 1; }
 
 [ "${CI_COMMIT_REF_PROTECTED:-}" = "true" ] || fail "refusing: the ref is not protected"

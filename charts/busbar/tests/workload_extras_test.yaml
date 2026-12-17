@@ -254,6 +254,23 @@ tests:
     asserts:
       - failedTemplate:
           errorPattern: preStopSleepSeconds \(60\) must be less than terminationGracePeriodSeconds \(60\)
+  - it: rejects terminationGracePeriodSeconds=0 with default preStopSleepSeconds
+    template: deployment.yaml
+    set:
+      terminationGracePeriodSeconds: 0
+    asserts:
+      - failedTemplate:
+          errorPattern: preStopSleepSeconds \(5\) must be less than terminationGracePeriodSeconds \(0\)
+  - it: sets appProtocol https on the data Service when dataTLS is enabled
+    template: service-data.yaml
+    set:
+      dataTLS.acceptPlaintext: false
+      dataTLS.enabled: true
+      dataTLS.existingSecret: data-tls
+    asserts:
+      - equal:
+          path: spec.ports[0].appProtocol
+          value: https
   - it: renders topologySpreadConstraints on the Deployment pod spec
     template: deployment.yaml
     set:

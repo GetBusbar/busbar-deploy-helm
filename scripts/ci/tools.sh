@@ -13,6 +13,7 @@ esac
 # Per-job dir: never a path another job (e.g. an unprotected branch job on the same host) wrote. The job's
 # after_script (*tools_cleanup) removes it by its job-id-scoped name.
 chart_tools="$(mktemp -d "${TMPDIR:-/tmp}/chart-tools.$CI_JOB_ID.XXXXXX")"
+export chart_tools
 # fetch_verified URL SHA256 DEST: download URL to DEST and check it against the pinned SHA256.
 fetch_verified() {
   curl --disable --connect-timeout 10 --max-time 120 --fail --silent --show-error --location "$1" -o "$3"

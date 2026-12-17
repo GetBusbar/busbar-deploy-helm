@@ -17,7 +17,7 @@ when governance.enabled, so the Deployment never carries it.
 {{- if not (kindIs "invalid" .Values.preStopSleepSeconds) -}}
 {{- $preStop = int .Values.preStopSleepSeconds -}}
 {{- end -}}
-{{- if and (gt $grace 0) (ge $preStop $grace) -}}
+{{- if and (gt $preStop 0) (ge $preStop $grace) -}}
 {{- fail (printf "preStopSleepSeconds (%d) must be less than terminationGracePeriodSeconds (%d) so in-flight streams can drain before SIGKILL" $preStop $grace) -}}
 {{- end -}}
 {{- $tmpVolume := .Values.tmpVolume | default dict -}}
