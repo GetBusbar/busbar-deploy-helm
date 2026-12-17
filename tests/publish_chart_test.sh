@@ -332,7 +332,7 @@ VALUES
     out=$(publish); rc=$?
     printf '%s\n' "$out" > "$tmp/publish.log"
     t "e2e refuses to rebuild a lost index over R2 releases" test "$rc" -ne 0
-    t "e2e reports the lost index" has "$tmp/publish.log" "index.yaml is missing (HTTP 404) but busbar-0.3.0.tgz is stored"
+    t "e2e reports the lost index" has "$tmp/publish.log" "R2-era archive busbar-0.3.0.tgz returned HTTP 200"
     t "e2e probes the first R2-era archive" has "$tmp/store/.requests" "HEAD busbar-0.3.0.tgz"
     t "e2e makes no upload requests on a lost index" lacks "$tmp/store/.requests" "PUT "
     t "e2e leaves the index absent on a lost index" test ! -e "$tmp/store/index.yaml"
