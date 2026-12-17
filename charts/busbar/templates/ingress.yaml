@@ -10,6 +10,27 @@
 {{- if and (not .Values.ingress.tls) (not .Values.dataTLS.acceptPlaintext) -}}
 {{- fail "ingress.enabled=true requires ingress.tls unless dataTLS.acceptPlaintext=true is explicitly set" -}}
 {{- end -}}
+{{- if not .Values.dataTLS.acceptPlaintext -}}
+{{- range $rule := .Values.ingress.hosts -}}
+{{- $host := $rule.host -}}
+{{- $covered := false -}}
+{{- range $tls := $.Values.ingress.tls -}}
+{{- range $tlsHost := ($tls.hosts | default list) -}}
+{{- if eq $tlsHost $host -}}
+{{- $covered = true -}}
+{{- else if hasPrefix "*." $tlsHost -}}
+{{- $suffix := trimPrefix "*" $tlsHost -}}
+{{- if and (hasSuffix $suffix $host) (not (contains "." (trimSuffix $suffix $host))) -}}
+{{- $covered = true -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+{{- if not $covered -}}
+{{- fail (printf "ingress host %q is not covered by ingress.tls; add it to ingress.tls[].hosts or set dataTLS.acceptPlaintext=true" $host) -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
 {{- $fullName := include "busbar.fullname" . -}}
 {{- $dataServiceName := include "busbar.serviceName" (dict "root" . "suffix" "-data") -}}
 {{- $svcPort := .Values.service.data.port -}}

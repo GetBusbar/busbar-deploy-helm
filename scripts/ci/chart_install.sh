@@ -41,6 +41,12 @@ for fixture in default governance mutable; do
     kubectl logs -l "app.kubernetes.io/instance=$release" --tail=100 --all-containers || true
     exit "$status"
   }
-  helm test "$release" --timeout 3m --logs
+  helm test "$release" --timeout 3m || {
+    status=$?
+    kubectl get pods -o wide || true
+    kubectl describe pods || true
+    kubectl logs -l "app.kubernetes.io/instance=$release" --tail=100 --all-containers || true
+    exit "$status"
+  }
   helm uninstall "$release" --wait
 done

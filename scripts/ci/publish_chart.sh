@@ -207,7 +207,7 @@ case "$code" in
       [ "$actual" = "$digest" ] || fail "backfill: $name digest mismatch (expected $digest, actual $actual)"
       [ "$historical_status" = 200 ] || put "$name" "$out/old/$name"
     done < "$out/backfill"
-    sed "s#https://getbusbar.com/helm/#$base/#g" "$root/docs/index.yaml" > "$out/old/index.yaml"
+    sed -E "s#https://(getbusbar\.com/helm|github\.com/GetBusbar/busbar-deploy-helm/releases/download/busbar-[^/]+)/#$base/#g" "$root/docs/index.yaml" > "$out/old/index.yaml"
     ;;
   *) fail "cannot read $base/index.yaml (HTTP $code)" ;;
 esac

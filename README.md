@@ -68,7 +68,7 @@ By default the chart keeps the admin plane on loopback and does **not** expose i
 
 ## Configuration (Busbar 1.6.0)
 
-`config` is rendered into a ConfigMap, mounted at `/etc/busbar/config.yaml` and exposed through `BUSBAR_CONFIG`. The chart **always** manages `listen`, `admin_listen` and `tls` (from `dataTLS`), plus `admin_tls` when `adminTLS.enabled=true`. Do not set these keys in `config`, because the render fails if you do.
+`config` is rendered into a ConfigMap, mounted at `/etc/busbar/config.yaml` and exposed through `BUSBAR_CONFIG`. The chart **always** manages `config_version`, `listen`, `admin_listen` and `tls` (from `dataTLS`), plus `admin_tls` when `adminTLS.enabled=true`. Do not set these keys in `config`, because the render fails if you do.
 
 ### Signed plugins
 
@@ -109,7 +109,7 @@ With `governance.enabled=true`, Busbar owns single-writer store state. The chart
 The chart fails the render for these specific misconfigurations:
 
 - `config` is missing (no `providers`).
-- `config` sets a chart-managed key (`listen`, `admin_listen`, `tls`, `admin_tls`).
+- `config` sets a chart-managed key (`config_version`, `listen`, `admin_listen`, `tls`, `admin_tls`).
 - The admin Service is exposed without `adminTLS.enabled=true`.
 - `governance.store.module` is not `memory` and `config.plugins` is not wired.
 

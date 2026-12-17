@@ -104,11 +104,11 @@ EOF
 t "CI PATH lock ignores inherited helm when chart_tools lacks it" ci_path_lock_test without-helm
 t "CI PATH lock resolves helm from chart_tools/darwin-arm64"      ci_path_lock_test with-helm
 
-# --- transition: the old GitHub Pages URL still answers (docs/ on dev), pointing at the new repository
-t "docs index: no chart url on GitHub releases"  lacks "$root/docs/index.yaml" "releases/download"
-t "docs index: has the charts"                  has "$root/docs/index.yaml" "https://getbusbar.com/helm/busbar-0.2.10.tgz"
-t "docs redirect page: meta refresh"            has "$root/docs/index.html" 'http-equiv="refresh" content="0; url=https://getbusbar.com/helm/"'
-t "docs redirect page: link and canonical"      has "$root/docs/index.html" 'rel="canonical" href="https://getbusbar.com/helm/"'
+# --- transition: the old GitHub Pages URL still answers (docs/ on dev), pointing at existing GitHub release assets
+t "docs index: no empty getbusbar.com/helm urls" lacks "$root/docs/index.yaml" "https://getbusbar.com/helm/"
+t "docs index: has the charts"                   has "$root/docs/index.yaml" "https://github.com/GetBusbar/busbar-deploy-helm/releases/download/busbar-0.2.10/busbar-0.2.10.tgz"
+t "docs page: no redirect meta refresh"          lacks "$root/docs/index.html" 'http-equiv="refresh"'
+t "docs page: documents GitHub Pages repo"       has "$root/docs/index.html" 'https://getbusbar.github.io/busbar-deploy-helm'
 
 # --- end to end against a stub curl standing in for the site Worker and GitHub
 # The stub serves GET <repo>/<name> from $STORE, accepts one write-once PUT <upload>/<name> into it (409 if present),
@@ -223,7 +223,7 @@ VALUES
     {
       echo 'apiVersion: v1'; echo 'entries:'; echo '  busbar:'; echo '  - apiVersion: v2'; echo '    appVersion: 1.5.5'
       echo "    digest: $dg"; echo '    name: busbar'; echo '    urls:'
-      echo "    - https://getbusbar.com/helm/busbar-0.2.10.tgz"
+      echo "    - https://github.com/GetBusbar/busbar-deploy-helm/releases/download/busbar-0.2.10/busbar-0.2.10.tgz"
       echo '    version: 0.2.10'; echo 'generated: "2026-11-27T11:53:41Z"'
     } > "$tmp/work/docs/index.yaml"
     (

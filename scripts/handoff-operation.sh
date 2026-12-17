@@ -94,18 +94,23 @@ acquired=0
 reconciled_delete_options=
 interrupted=0
 
+handoff_holder_prefix=
 chart_supports_handoff_holder() {
-  local schema= listing member values arg result
+  local schema= listing member values arg result prefix=
   local has_schema=0
   local -a chart_flags=()
+  handoff_holder_prefix=
   if [[ -d $destination && -f $destination/values.schema.json ]]; then
     schema=$(cat "$destination/values.schema.json") || return 2
     has_schema=1
   elif [[ -f $destination && ( $destination == *.tgz || $destination == *.tar.gz ) ]]; then
     listing=$(tar -tzf "$destination") || return 2
     while IFS= read -r member; do
+      if [[ $member == -* ]]; then
+        return 2
+      fi
       if [[ $member =~ ^(\./)?[^/]+/values\.schema\.json$ ]]; then
-        schema=$(tar -xOzf "$destination" "$member") || return 2
+        schema=$(tar -xOzf "$destination" -- "$member") || return 2
         has_schema=1
         break
       fi
@@ -115,11 +120,21 @@ chart_supports_handoff_holder() {
     local supported
     supported=$(jq -rs '
       if length == 1 and (.[0] | type == "object") then
-        .[0].properties.governance.properties // {} | has("handoffHolder")
+        if (.[0].properties.governance.properties // {} | has("handoffHolder")) then
+          "top"
+        else
+          ([.[0].properties // {} | to_entries[] | select(.value.properties.governance.properties // {} | has("handoffHolder")) | .key][0] // "none")
+        end
       else error("expected one chart schema object") end
     ' <<< "$schema") || return 2
-    [[ $supported == true ]]
-    return
+    if [[ $supported == top ]]; then
+      handoff_holder_prefix=
+      return 0
+    elif [[ $supported != none ]]; then
+      handoff_holder_prefix="${supported}."
+      return 0
+    fi
+    return 1
   fi
 
   while (( $# )); do
@@ -145,26 +160,41 @@ chart_supports_handoff_holder() {
   values=$("$helm_bin" show values "$destination" ${chart_flags[@]+"${chart_flags[@]}"}) || return 2
   result=$(ruby -ryaml -rdate -e '
     doc = YAML.safe_load(STDIN.read, permitted_classes: [Date, Time])
-    puts(doc.is_a?(Hash) && doc["governance"].is_a?(Hash) && doc["governance"].key?("handoffHolder"))
+    if doc.is_a?(Hash) && doc["governance"].is_a?(Hash) && doc["governance"].key?("handoffHolder")
+      puts "top"
+    elsif doc.is_a?(Hash)
+      sub = doc.find { |_k, v| v.is_a?(Hash) && v["governance"].is_a?(Hash) && v["governance"].key?("handoffHolder") }
+      puts(sub ? "sub:#{sub[0]}" : "none")
+    else
+      puts "none"
+    end
   ' <<< "$values") || return 2
-  [[ $result == true ]]
+  if [[ $result == top ]]; then
+    handoff_holder_prefix=
+    return 0
+  elif [[ $result == sub:* ]]; then
+    handoff_holder_prefix="${result#sub:}."
+    return 0
+  fi
+  return 1
 }
 
 if [[ $operation == upgrade ]]; then
   if chart_supports_handoff_holder "$@"; then
     # Helm merges literal values after the other --set variants. Insert them
     # before any `--` option terminator so Helm parses them as flags.
+    holder_key="${handoff_holder_prefix}governance.handoffHolder"
     injected=()
     inserted=0
     for arg in "$@"; do
       if [[ $inserted == 0 && $arg == -- ]]; then
-        injected+=(--set-literal "governance.handoffHolder=$holder_id" --set-string "governance.handoffHolder=$holder_id")
+        injected+=(--set-literal "$holder_key=$holder_id" --set-string "$holder_key=$holder_id")
         inserted=1
       fi
       injected+=("$arg")
     done
     if [[ $inserted == 0 ]]; then
-      injected+=(--set-literal "governance.handoffHolder=$holder_id" --set-string "governance.handoffHolder=$holder_id")
+      injected+=(--set-literal "$holder_key=$holder_id" --set-string "$holder_key=$holder_id")
     fi
     set -- "${injected[@]}"
   elif [[ $? != 1 ]]; then

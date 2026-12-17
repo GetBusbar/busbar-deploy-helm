@@ -3,7 +3,13 @@
 # config-required reason, not just any failure. Needs Helm and Ruby on PATH.
 set -eu
 manifest=$(mktemp)
-trap 'rm -f "$manifest"' EXIT
+numeric_secret=$(mktemp)
+trap 'rm -f "$manifest" "$numeric_secret"' EXIT
+cat > "$numeric_secret" <<'YAML'
+secrets:
+  data:
+    ACCOUNT_ID: 123456789012
+YAML
 for f in charts/busbar/ci/*-values.yaml; do
   helm lint charts/busbar --strict -f "$f"
   helm template t charts/busbar --api-versions cert-manager.io/v1 -f "$f" > "$manifest"
@@ -22,3 +28,7 @@ if err=$(helm template t charts/busbar 2>&1 >/dev/null); then
   echo "an install with no config must fail the render"; exit 1
 fi
 printf '%s' "$err" | grep -Fq 'is REQUIRED and is empty' || { echo "no-config render failed for the wrong reason:"; printf '%s\n' "$err"; exit 1; }
+if err=$(helm template t charts/busbar -f charts/busbar/ci/governance-values.yaml -f "$numeric_secret" -s templates/secret.yaml 2>&1 >/dev/null); then
+  echo "unquoted large numeric secret must fail the render"; exit 1
+fi
+printf '%s' "$err" | grep -Fq 'secrets.data.ACCOUNT_ID must be quoted as a string' || { echo "numeric secret failed for the wrong reason:"; printf '%s\n' "$err"; exit 1; }

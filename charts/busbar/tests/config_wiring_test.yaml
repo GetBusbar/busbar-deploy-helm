@@ -31,7 +31,23 @@ tests:
       config.listen: "127.0.0.1:9999"
     asserts:
       - failedTemplate:
-          errorPattern: chart-managed
+          errorPattern: config\.listen is chart-managed
+  - it: rejects duplicate chart-managed admin listener
+    set:
+      config.admin_listen: "0.0.0.0:8081"
+    asserts:
+      - failedTemplate:
+          errorPattern: config\.admin_listen is chart-managed
+  - it: rejects duplicate chart-managed admin_tls when adminTLS is enabled
+    set:
+      adminTLS.enabled: true
+      adminTLS.existingSecret: admin-tls
+      adminTLS.clientCASecret: admin-ca
+      config.admin_tls:
+        cert: /tmp/a.crt
+    asserts:
+      - failedTemplate:
+          errorPattern: config\.admin_tls is chart-managed
   - it: rejects data TLS without a Secret
     set:
       dataTLS.enabled: true
@@ -241,7 +257,7 @@ tests:
       config.config_version: 0
     asserts:
       - failedTemplate:
-          errorPattern: config.config_version is chart-managed
+          errorPattern: config\.config_version is chart-managed; the chart stamps it
   - it: governance renders the 1.6 admin-tokens form and never the refused token key
     asserts:
       - matchRegex:

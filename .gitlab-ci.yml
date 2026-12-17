@@ -51,6 +51,7 @@ chart-tests:
     - sh scripts/ci/health_hook_test.sh
     - bash scripts/ci/handoff_preflight_test.sh
     - sh tests/publish_chart_test.sh
+    - sh tests/mirror_test.sh
     - rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal --component rustfmt
     - cargo fmt --manifest-path tools/ci-checks/Cargo.toml --check
     - cargo test --locked --manifest-path tools/ci-checks/Cargo.toml
@@ -75,7 +76,7 @@ chart-install:
   variables:
     DISPATCH_EXECUTES: linux-arm # f4: boots a kind cluster and runs the chart's Linux containers
   after_script:
-    - docker ps -aq --filter "label=io.x-k8s.kind.cluster=chart-install-$CI_JOB_ID" | xargs -r docker rm -f || true
+    - docker ps -aq --filter "label=io.x-k8s.kind.cluster=chart-install-$CI_JOB_ID" | xargs -r docker rm -f -v || true
     - *tools_cleanup
   script:
     - sh scripts/ci/chart_install.sh
@@ -106,7 +107,7 @@ chart-publish:
     - *tools_cleanup
   script:
     - . scripts/ci/tools.sh
-    - sh scripts/ci/publish_chart.sh
+    - /bin/sh scripts/ci/publish_chart.sh
 
 # Scrubbed one-way GitHub mirror (GetBusbar public org only, fail-closed; OpenBao ci-kv role github-mirror / github-mirror-tag).
 mirror:
@@ -134,4 +135,4 @@ mirror:
     BUSBAR_BAO_ID_TOKEN: {aud: "https://vault.deploy.forge.example/v1/auth/gitlab-ci-kv"}
   variables: {DISPATCH_REUSE: "off", GIT_DEPTH: "0", DISPATCH_JOB_SIZE: XL}
   script:
-    - sh scripts/ci/mirror.sh
+    - /bin/sh scripts/ci/mirror.sh
