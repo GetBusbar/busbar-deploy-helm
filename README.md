@@ -120,7 +120,7 @@ Values are also checked against [`values.schema.json`](charts/busbar/values.sche
 Changes to account for before you upgrade a 1.5.5 release to chart `0.4.0` / Busbar 1.6.0:
 
 - **Overlay retired.** The 1.5 overlay file (`config.overlay`) is gone, and the 1.6.0 engine refuses it. `configMutability.mode=overlay` no longer exists, so use `locked` (default) or `none` as described above.
-- **Data listener TLS (BREAKING).** Plaintext HTTP on the data listener is no longer the silent default: either enable `dataTLS.enabled=true` with `dataTLS.existingSecret` (or cover every rule with `ingress.tls`), or explicitly set `dataTLS.acceptPlaintext=true`.
+- **Data listener TLS (BREAKING).** Plaintext HTTP on the data listener is no longer the silent default: either enable `dataTLS.enabled=true` with `dataTLS.existingSecret`, or explicitly set `dataTLS.acceptPlaintext=true`. When `ingress.enabled=true` and `dataTLS.acceptPlaintext=false`, `ingress.tls` must also cover every ingress host.
 - **Governance admin credential (BREAKING).** `governance` no longer reads a plaintext `BUSBAR_ADMIN_TOKEN`. Supply a SHA-256 hex digest in `ADMIN_TOKEN_SHA256` (`printf %s "$TOKEN" | sha256sum`) via `secrets.data.ADMIN_TOKEN_SHA256` or your `secrets.existingSecret`, or override the env var name with `governance.adminTokenEnv`. Note that `secrets.existingSecret` contents are not inspected at render time, so verify the key is present before upgrading.
 - **Store plugins.** Busbar 1.6.0 cannot load 1.5.x store plugins. Replace each one with a signed plugin **built against the 1.6.0 SDK** before you upgrade.
 - **Admin plane.** Busbar 1.6.0 has no insecure waiver for a non-loopback admin listener, so an exposed admin plane requires `adminTLS.enabled=true`.
@@ -158,7 +158,7 @@ helm unittest charts/busbar
 # Strict lint and render of every CI values fixture
 for f in charts/busbar/ci/*-values.yaml; do
   helm lint --strict charts/busbar -f "$f"
-  helm template busbar charts/busbar -f "$f" > /dev/null
+  helm template busbar charts/busbar --api-versions cert-manager.io/v1 -f "$f" > /dev/null
 done
 
 # Release helper (bump-chart) and repository configuration checks

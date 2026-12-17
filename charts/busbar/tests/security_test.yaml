@@ -161,7 +161,21 @@ tests:
       secrets.data.PIN: 123456789012
     asserts:
       - failedTemplate:
-          errorPattern: '^secrets\.data\.PIN must be quoted as a string \(unquoted numeric values render in scientific notation\)$'
+          errorPattern: '^secrets\.data\.PIN must be quoted as a string \(unquoted numeric values may be altered by YAML parsing\)$'
+  - it: refuses unquoted octal and decimal secret values that YAML parsing alters
+    template: secret.yaml
+    set:
+      secrets.data.ORG_PIN: 0755
+    asserts:
+      - failedTemplate:
+          errorPattern: '^secrets\.data\.ORG_PIN must be quoted as a string \(unquoted numeric values may be altered by YAML parsing\)$'
+  - it: refuses unquoted floating-point secret values that drop trailing zeros
+    template: secret.yaml
+    set:
+      secrets.data.API_VERSION: 1.50
+    asserts:
+      - failedTemplate:
+          errorPattern: '^secrets\.data\.API_VERSION must be quoted as a string \(unquoted numeric values may be altered by YAML parsing\)$'
   - it: accepts parent-chart dependency condition enabled key in values.schema.json
     template: deployment.yaml
     set:

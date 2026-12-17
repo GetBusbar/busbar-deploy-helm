@@ -38,7 +38,7 @@ payload="$tmp/payload"
 marker="$tmp/executed"
 cat > "$payload" <<SH
 #!/bin/sh
-touch "$marker"
+: > "$marker"
 SH
 chmod +x "$payload"
 cat > "$sb/bin/uname" <<'SH'
@@ -77,7 +77,11 @@ if [ -e "$marker" ]; then
   echo "FAIL: mirror.sh executed payload after digest mismatch" >&2
   exit 1
 fi
-if ! grep -Eiq 'checksum|did not match|FAILED' "$tmp/out" "$tmp/err"; then
+if grep -Fq 'download failed' "$tmp/out" "$tmp/err"; then
+  echo "FAIL: mirror.sh failed at download step before checksum: $(cat "$tmp/err")" >&2
+  exit 1
+fi
+if ! grep -Eq ': FAILED|did NOT match' "$tmp/out" "$tmp/err"; then
   echo "FAIL: mirror.sh did not fail at checksum step: $(cat "$tmp/err")" >&2
   exit 1
 fi
