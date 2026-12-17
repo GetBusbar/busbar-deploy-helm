@@ -12,14 +12,18 @@ The official Helm chart for running [Busbar](https://github.com/GetBusbar/busbar
 | **Busbar** | `1.6.0` (`appVersion`) |
 | **Image** | `getbusbar/busbar:1.6.0` |
 | **Kubernetes** | `>=1.24.0-0` |
-| **Helm repository** | `https://getbusbar.com/helm` |
+| **Helm repository** | `https://getbusbar.com/helm` (populated from `chart-v0.4.0+`; `0.2.10`/Busbar `1.5.5` currently served at `https://getbusbar.github.io/busbar-deploy-helm`) |
 | **License** | `Apache-2.0` |
 | **Links** | [Busbar](https://github.com/GetBusbar/busbar) · [Plugin Guide](https://github.com/GetBusbar/busbar/blob/main/docs/plugins.md) · [Chart README](charts/busbar/README.md) · [Changelog](charts/busbar/CHANGELOG.md) |
 
 ## Install
 
+> **Repository availability:** `https://getbusbar.com/helm` is populated on the first `chart-v0.4.0+` (Busbar `1.6.0`) publish. Until `chart-v0.4.0` is published, use `https://getbusbar.github.io/busbar-deploy-helm` for the currently published `0.2.10` (`1.5.5`) chart, or install directly from a checkout of `charts/busbar`.
+
 ```console
-helm repo add busbar https://getbusbar.com/helm
+helm repo add busbar https://getbusbar.github.io/busbar-deploy-helm
+# Once chart-v0.4.0 (Busbar 1.6.0) is published:
+# helm repo add busbar https://getbusbar.com/helm
 helm repo update
 helm install my-busbar busbar/busbar --namespace busbar --create-namespace -f my-values.yaml
 helm test my-busbar --namespace busbar
@@ -165,14 +169,14 @@ Unit tests use [helm-unittest](https://github.com/helm-unittest/helm-unittest). 
 
 ## Helm repository
 
-The chart repository is `https://getbusbar.com/helm`:
+Starting with `chart-v0.4.0` (Busbar `1.6.0`), the chart repository is `https://getbusbar.com/helm`:
 
 - Index: `https://getbusbar.com/helm/index.yaml`
 - Chart archives: `https://getbusbar.com/helm/busbar-<version>.tgz`
 
-The former URL, `https://getbusbar.github.io/busbar-deploy-helm`, still works as a redirect for a transition period. Update your `helm repo add` to the new URL. [`docs/index.yaml`](docs/index.yaml) is the historical index for chart versions up to `0.2.10` and is not used for new releases.
+Until the first `chart-v0.4.0` publish populates `https://getbusbar.com/helm`, the GitHub Pages repository `https://getbusbar.github.io/busbar-deploy-helm` directly serves [`docs/index.yaml`](docs/index.yaml) (HTTP 200) for historical chart versions up to `0.2.10` (Busbar `1.5.5`); it is not used for `0.4.0+` releases.
 
-Chart releases are final-only (no release-candidate chart versions). To report a vulnerability, see [SECURITY.md](SECURITY.md).
+Chart releases are final-only (no release-candidate chart versions). Published `.tgz` chart archives are integrity-checked via SHA-256 digests in `index.yaml` and are not currently Helm provenance-signed (`.prov`). Container images referenced by the chart are cosign-verified by `scripts/ci/verify-image.sh` before publication. To report a vulnerability, see [SECURITY.md](SECURITY.md).
 
 ## License
 
