@@ -332,6 +332,33 @@ VALUES
   t "e2e leaves the chart archive absent on backfill mismatch" test ! -e "$tmp/store/busbar-$version.tgz"
   t "e2e uploads nothing after a mismatch" test ! -e "$tmp/store/index.yaml"
 
+  # Multi-entry backfill: a mismatch on the second archive prevents uploading the valid first archive.
+  setup
+  printf 'first valid bytes' > "$tmp/gh/busbar-0.2.9.tgz"
+  dg1=$(shasum -a 256 "$tmp/gh/busbar-0.2.9.tgz" | cut -d' ' -f1)
+  printf 'second bad bytes' > "$tmp/gh/busbar-0.2.10.tgz"
+  bad_dg=$(printf '0%.0s' $(seq 1 64))
+  {
+    echo 'apiVersion: v1'; echo 'entries:'; echo '  busbar:'
+    echo '  - apiVersion: v2'; echo '    appVersion: 1.5.4'; echo "    digest: $dg1"; echo '    name: busbar'; echo '    urls:'
+    echo '    - https://github.com/GetBusbar/busbar-deploy-helm/releases/download/busbar-0.2.9/busbar-0.2.9.tgz'
+    echo '    version: 0.2.9'
+    echo '  - apiVersion: v2'; echo '    appVersion: 1.5.5'; echo "    digest: $bad_dg"; echo '    name: busbar'; echo '    urls:'
+    echo '    - https://github.com/GetBusbar/busbar-deploy-helm/releases/download/busbar-0.2.10/busbar-0.2.10.tgz'
+    echo '    version: 0.2.10'
+    echo 'generated: "2026-11-27T11:53:41Z"'
+  } > "$tmp/work/docs/index.yaml"
+  out=$(publish); rc=$?
+  t "e2e refuses multi-entry backfill when later entry mismatches" test "$rc" -ne 0
+  t "e2e makes zero PUT uploads when later backfill entry mismatches" lacks "$tmp/store/.requests" "PUT "
+
+  # Digest-pinned chart verifies the configured digest instead of tag/appVersion.
+  setup
+  dgh="sha256:$(printf 'a%.0s' $(seq 1 64))"
+  printf '\nimage:\n  repository: getbusbar/busbar\n  tag: "1.6.0"\n  digest: "%s"\n' "$dgh" >> "$tmp/work/charts/busbar/values.yaml"
+  out=$(publish VERIFY_IMAGE_FAIL=1); rc=$?
+  t "e2e verifies image digest when image.digest is set" has "$tmp/store/.image" "getbusbar/busbar $dgh"
+
   # A first-publish retry must verify archives already in the bucket.
   setup
   historical=busbar-0.2.10.tgz

@@ -110,6 +110,8 @@ holder_id="$operation-$$-$RANDOM-$RANDOM"
 acquired=0
 reconciled_delete_options=
 interrupted=0
+install_destination=$destination
+PULLED_DIR=
 
 handoff_holder_prefixes=()
 chart_supports_handoff_holder() {
@@ -128,10 +130,20 @@ chart_supports_handoff_holder() {
     out=$(ruby -Eutf-8:utf-8 -ryaml -rdate -rjson -rtempfile -e '
       target = ARGV[0]
       parse_json = lambda do |bytes|
-        JSON.parse(bytes.dup.force_encoding(Encoding::UTF_8))
+        begin
+          JSON.parse(bytes.dup.force_encoding(Encoding::UTF_8))
+        rescue JSON::ParserError => e
+          warn "handoff: malformed chart schema JSON: #{e.message}"
+          exit 2
+        end
       end
       parse_yaml = lambda do |bytes|
-        YAML.safe_load(bytes.dup.force_encoding(Encoding::UTF_8), permitted_classes: [Date, Time, Symbol], aliases: true)
+        begin
+          YAML.safe_load(bytes.dup.force_encoding(Encoding::UTF_8), permitted_classes: [Date, Time, Symbol], aliases: true)
+        rescue Psych::Exception => e
+          warn "handoff: malformed chart YAML: #{e.message}"
+          exit 2
+        end
       end
       tar_list = lambda do |archive|
         out = IO.popen(["tar", "-tzf", archive], "rb", &:read)
@@ -360,8 +372,10 @@ chart_supports_handoff_holder() {
 
   local pull_dir=
   pull_dir=$(mktemp -d) || return 2
+  PULLED_DIR=$pull_dir
   if ! "$helm_bin" pull "$destination" --destination "$pull_dir" ${chart_flags[@]+"${chart_flags[@]}"} >/dev/null; then
     rm -rf "$pull_dir"
+    PULLED_DIR=
     return 2
   fi
   local -a pulled=()
@@ -371,12 +385,22 @@ chart_supports_handoff_holder() {
   done
   if [[ ${#pulled[@]} -ne 1 ]]; then
     rm -rf "$pull_dir"
+    PULLED_DIR=
     return 2
   fi
   rc=0
   inspect_local_chart "${pulled[0]}" || rc=$?
-  rm -rf "$pull_dir"
-  return "$rc"
+  if [[ $rc != 0 ]]; then
+    if [[ $rc == 1 ]]; then
+      install_destination=${pulled[0]}
+    else
+      rm -rf "$pull_dir"
+      PULLED_DIR=
+    fi
+    return "$rc"
+  fi
+  install_destination=${pulled[0]}
+  return 0
 }
 
 if [[ $operation == upgrade ]]; then
@@ -443,6 +467,9 @@ release_lease() {
       echo "handoff $operation: $cleanup_error Lease '$lease' in namespace '$namespace' (context '${target[1]}', holder '$holder_id'). Check the Lease manually and delete it only after confirming its recorded holder has stopped." >&2
       [[ $status != 0 ]] || status=1
     fi
+  fi
+  if [[ -n ${PULLED_DIR:-} ]]; then
+    rm -rf "$PULLED_DIR"
   fi
   exit "$status"
 }
@@ -518,4 +545,4 @@ if [[ -n $chart_name ]]; then
   preflight_args+=(--chart-name "$chart_name")
 fi
 "$script_dir/handoff-preflight.sh" "${preflight_args[@]}" "$namespace" "$release"
-"$helm_bin" "$operation" "$release" "$destination" --namespace "$namespace" "${target[@]}" "$@"
+"$helm_bin" "$operation" "$release" "$install_destination" --namespace "$namespace" "${target[@]}" "$@"

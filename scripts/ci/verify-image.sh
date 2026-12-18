@@ -330,22 +330,35 @@ verify_manifest_blobs() {
         printf '%s' '200/unsupported-layer-media-type'
         return 1
       fi
-      verified_size=$(awk -v digest="$digest" '$1 == digest { print $2; exit }' "$work/verified_blobs") || return 1
-      if [ -n "$verified_size" ] && [ "$verified_size" != "$size" ]; then
-        printf '%s' '200/blob-invalid'
-        return 1
-      fi
-      cached=$(awk -v digest="$digest" '$1 == digest && NF == 4 { print $3, $4; exit }' "$work/verified_blobs") || return 1
-      if [ -n "$cached" ]; then
-        if [ "${cached%% *}" != "$format" ]; then
+      cache_hit=$(awk -v digest="$digest" -v size="$size" '
+        $1 == digest {
+          if ($2 != size) { print "BAD_SIZE"; exit }
+          if (NF == 4) { print "HIT " $3 " " $4; exit }
+          print "OK_SIZE"
+          exit
+        }
+      ' "$work/verified_blobs") || return 1
+      case "$cache_hit" in
+        BAD_SIZE)
           printf '%s' '200/blob-invalid'
           return 1
-        fi
-        actual_diff_id=${cached#* }
-      elif ! actual_diff_id=$(verify_layer "$url" "$work" "$digest" "$size" "$format"); then
-        printf '%s' "$actual_diff_id"
-        return 1
-      fi
+          ;;
+        "HIT "*)
+          cached=${cache_hit#HIT }
+          if [ "${cached%% *}" != "$format" ]; then
+            printf '%s' '200/blob-invalid'
+            return 1
+          fi
+          actual_diff_id=${cached#* }
+          ;;
+        *)
+          cached=""
+          if ! actual_diff_id=$(verify_layer "$url" "$work" "$digest" "$size" "$format"); then
+            printf '%s' "$actual_diff_id"
+            return 1
+          fi
+          ;;
+      esac
       if [ "$actual_diff_id" != "$expected_diff_id" ]; then
         printf '%s' '200/diffid-mismatch'
         return 1
@@ -372,6 +385,12 @@ manifest_status() (
   printf 'Authorization: Bearer %s\n' "$token" > "$work/auth" || return 1
   status="$(request -o "$work/manifest" -w '%{http_code}' \
     -H "@$work/auth" -H "Accept: ${ACCEPT}" "$url/manifests/$tag")" || return 1
+  if [ "$status" = 200 ] && [[ "$tag" == sha256:* ]]; then
+    manifest_actual=$(shasum -a 256 "$work/manifest" | cut -d' ' -f1)
+    if [ "sha256:$manifest_actual" != "$tag" ]; then
+      status=200/manifest-digest-or-size-mismatch
+    fi
+  fi
   if [ "$status" = 200 ]; then
     if jq -e '.manifests | type == "array"' "$work/manifest" >/dev/null; then
       if children=$(jq -er --arg expected "$platforms" "$platform_filter"'
@@ -419,8 +438,8 @@ verify() {
   repo=${repo#docker.io/}
   repo=${repo#index.docker.io/}
   case "$repo" in */*) ;; *) repo="library/$repo" ;; esac
-  if ! [[ "$repo" =~ ^[a-z0-9]+([_-][a-z0-9]+)*/[a-z0-9]+([._-][a-z0-9]+)*$ && "$tag" =~ ^[a-zA-Z0-9_][a-zA-Z0-9._-]{0,127}$ ]]; then
-    echo "FAIL: expected a Docker Hub repository and a valid image tag" >&2
+  if ! [[ "$repo" =~ ^[a-z0-9]+([_-][a-z0-9]+)*/[a-z0-9]+([._-][a-z0-9]+)*$ && ( "$tag" =~ ^[a-zA-Z0-9_][a-zA-Z0-9._-]{0,127}$ || "$tag" =~ ^sha256:[a-f0-9]{64}$ ) ]]; then
+    echo "FAIL: expected a Docker Hub repository and a valid image tag or sha256 digest" >&2
     return 2
   fi
   if ! [[ "$attempts" =~ ^[1-9][0-9]{0,1}$ ]] || [ "$attempts" -gt 60 ]; then

@@ -37,6 +37,9 @@ spec:
       command: ["curl"]
       args:
         - "--fail"
+        - "--location"
+        - "--max-redirs"
+        - "0"
         - "--show-error"
         - "--silent"
         # `helm test` can fire before the Service endpoint has propagated, which

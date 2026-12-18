@@ -39,3 +39,10 @@ tests:
       - equal:
           path: metadata.name
           value: alpha-16265c6f59-data
+  - it: rejects non-DNS-label workload names produced by nameOverride
+    template: configmap.yaml
+    set:
+      nameOverride: my_gateway
+    asserts:
+      - failedTemplate:
+          errorPattern: "not a valid Kubernetes DNS label"

@@ -74,3 +74,29 @@ tests:
       - matchRegex:
           path: data["config.yaml"]
           pattern: 'module: memory'
+  - it: rejects null config.store
+    set:
+      config.store: null
+    asserts:
+      - failedTemplate:
+          errorPattern: "store|must be an object|type"
+  - it: rejects quoted string false on config.plugins.enabled with non-memory store
+    set:
+      config.plugins.enabled: "false"
+      config.store:
+        module: postgres
+    asserts:
+      - failedTemplate:
+          errorPattern: "enabled|boolean|not true"
+  - it: rejects retired root governance, models, and empty auth.chain
+    set:
+      config.governance: {}
+    asserts:
+      - failedTemplate:
+          errorPattern: "config\\.governance was removed"
+  - it: rejects empty auth.chain
+    set:
+      config.auth.chain: []
+    asserts:
+      - failedTemplate:
+          errorPattern: "auth\\.chain must be a non-empty array"

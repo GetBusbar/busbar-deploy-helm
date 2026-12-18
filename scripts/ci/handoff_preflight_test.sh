@@ -100,7 +100,13 @@ printf '%s\n' '{"items":[{"kind":"Deployment","metadata":{"name":"team.prod-gate
 expect_blocked Pod/team.prod-gateway-0 'unrecognized busbar.dev/chart=gateway'
 preflight_args+=(--chart-name gateway)
 expect_blocked Deployment/team.prod-gateway Pod/team.prod-gateway-0
+# H1: terminating selector-only legacy pod under --chart-name defaults app_name to the alias.
+printf '%s\n' '{"items":[{"kind":"Pod","metadata":{"name":"team-gateway-0","deletionTimestamp":"2026-01-01T00:00:00Z","labels":{"app.kubernetes.io/instance":"team.prod","app.kubernetes.io/name":"gateway"}}}]}' > "$FIXTURE"
+expect_blocked Pod/team-gateway-0
 preflight_args=("${target[@]}")
+# M1: numeric sibling chart name (busbar-2-0.4.0) must not block busbar upgrade.
+printf '%s\n' '{"items":[{"kind":"Deployment","metadata":{"name":"team.prod-busbar-2","labels":{"app.kubernetes.io/instance":"team.prod","app.kubernetes.io/name":"busbar-2","helm.sh/chart":"busbar-2-0.4.0"}}},{"kind":"Pod","metadata":{"name":"team.prod-busbar-2-0","labels":{"app.kubernetes.io/instance":"team.prod","app.kubernetes.io/name":"busbar-2","helm.sh/chart":"busbar-2-0.4.0"}}}]}' > "$FIXTURE"
+"$preflight" "${target[@]}" handoff-test team.prod
 printf '%s\n' '{"items":[{"kind":"Deployment","metadata":{"name":"team.prod-gwaa","labels":{"app.kubernetes.io/instance":"team.prod","app.kubernetes.io/name":"gwaa","helm.sh/chart":"gwaa-0.4.0"}}}]}' > "$FIXTURE"
 "$preflight" "${target[@]}" --chart-name gw.a handoff-test team.prod
 printf '%s\n' '{"items":[{"kind":"Deployment","metadata":{"name":"team.prod-gw.a","labels":{"app.kubernetes.io/instance":"team.prod","app.kubernetes.io/name":"gw.a","helm.sh/chart":"gw.a-0.4.0"}}}]}' > "$FIXTURE"

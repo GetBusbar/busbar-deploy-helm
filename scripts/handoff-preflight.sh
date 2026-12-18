@@ -20,6 +20,7 @@ fi
 # The chart's app.kubernetes.io/name (busbar.name: nameOverride or the chart name), so
 # a sibling subchart in the same release is not mistaken for an outgoing busbar workload.
 app_name=busbar
+app_name_set=0
 chart_name=busbar
 explicit_selector=0
 while [[ $# -gt 0 ]]; do
@@ -27,6 +28,7 @@ while [[ $# -gt 0 ]]; do
     --name)
       [[ -n ${2:-} ]] || usage
       app_name=$2
+      app_name_set=1
       explicit_selector=1
       shift 2
       ;;
@@ -41,6 +43,9 @@ while [[ $# -gt 0 ]]; do
       ;;
   esac
 done
+if [[ $app_name_set == 0 ]]; then
+  app_name=$chart_name
+fi
 [[ $# -eq 2 ]] || usage
 namespace=$1 release=$2
 if ! [[ ${#app_name} -le 63 && $app_name =~ ^[A-Za-z0-9]([-A-Za-z0-9_.]*[A-Za-z0-9])?$ ]]; then
@@ -78,7 +83,7 @@ if ! live=$(jq -er --arg name "$app_name" --arg chart_name "$chart_name" --argjs
   .items
   | if type != "array" then error("expected a resource list") else . end
   | ($chart_name | gsub("(?<c>[.^$*+?()\\[\\]{}|\\\\])"; "\\\(.c)")) as $escaped_chart
-  | ("^" + $escaped_chart + "-v?[0-9]") as $chart_pattern
+  | ("^" + $escaped_chart + "-v?(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)([-_].*)?$") as $chart_pattern
   | map(
       (.metadata.labels // {}) as $labels
       | (($labels["helm.sh/chart"] // "") | test($chart_pattern)) as $is_busbar_chart
