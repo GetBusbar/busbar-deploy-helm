@@ -180,15 +180,20 @@ config.plugins.enabled=true or busbar exits 1 at boot.
 {{- $storeModule := "memory" -}}
 {{- $source := "config.store.module" -}}
 {{- if hasKey $cfg "store" -}}
-{{- if kindIs "map" $cfg.store -}}
-{{- $storeModule = toString ($cfg.store.module | default "memory") -}}
+{{- if not (kindIs "map" $cfg.store) -}}
+{{- fail "config.store must be a mapping (remove config.store to use the default memory store)" -}}
 {{- end -}}
+{{- if and (hasKey $cfg.store "module") (not (kindIs "string" (get $cfg.store "module"))) -}}
+{{- fail "config.store.module must be a string" -}}
+{{- end -}}
+{{- $storeModule = $cfg.store.module | default "memory" -}}
 {{- else if .Values.governance.enabled -}}
 {{- $storeModule = toString (.Values.governance.store.module | default "memory") -}}
 {{- $source = "governance.store.module" -}}
 {{- end -}}
 {{- $plugins := $cfg.plugins | default dict -}}
-{{- if and (ne $storeModule "memory") (not (and (kindIs "map" $plugins) (get $plugins "enabled"))) -}}
+{{- $pluginsEnabled := and (kindIs "map" $plugins) (kindIs "bool" (get $plugins "enabled")) (eq (get $plugins "enabled") true) -}}
+{{- if and (ne $storeModule "memory") (not $pluginsEnabled) -}}
 {{ fail (printf "\n\n%s=%q is a store PLUGIN, but config.plugins.enabled is not true, so busbar would exit 1 at boot:\n  [error] store.module: %q requires the plugin subsystem, but plugins.enabled is false (the default).\n\nOnly the memory store is compiled into busbar 1.6.0; every durable store is a signed store plugin built against the 1.6.0 SDK, so the chart cannot supply one for you.\n\nFix one of:\n  --set %s=memory   (ephemeral: keys, group usage and ledgers reset on restart)\n  mount the signed %q store plugin into the pod via extraVolumes/extraVolumeMounts and set config.plugins.enabled=true plus config.plugins.dir to that path\n" $source $storeModule $storeModule $source $storeModule) }}
 {{- end -}}
 {{- end -}}
@@ -229,6 +234,19 @@ config the user actually needs instead of shipping a CrashLoopBackOff.
 {{- if not (and (hasKey $userCfg "providers") (kindIs "map" (get $userCfg "providers"))) -}}
 {{- fail "inline `config` must include a `providers` mapping (busbar refuses to start without `providers`)" -}}
 {{- end -}}
+{{- if hasKey $userCfg "governance" -}}
+{{- fail "config.governance was removed in busbar 1.6.0; configure top-level governance values instead" -}}
+{{- end -}}
+{{- if hasKey $userCfg "models" -}}
+{{- fail "config.models was removed in busbar 1.6.0; define models under config.pools.models" -}}
+{{- end -}}
+{{- $userAuth := get $userCfg "auth" | default dict -}}
+{{- if and (kindIs "map" $userAuth) (hasKey $userAuth "chain") -}}
+{{- $chain := get $userAuth "chain" -}}
+{{- if not (and (kindIs "slice" $chain) (gt (len $chain) 0)) -}}
+{{- fail "config.auth.chain must be a non-empty array when set (busbar 1.6 refuses an empty auth.chain at boot)" -}}
+{{- end -}}
+{{- end -}}
 {{- /* `tls` is always chart-managed: the probes and the helm test pick HTTP or HTTPS
        from dataTLS.enabled, so a data-listener TLS block set only in config would
        leave them speaking HTTP to an HTTPS listener and crash-loop the pod. */ -}}
@@ -246,6 +264,16 @@ config the user actually needs instead of shipping a CrashLoopBackOff.
 {{- end -}}
 {{- include "busbar.validateStorePlugins" . -}}
 {{- include "busbar.validateStoreScale" . -}}
+{{- if and (kindIs "map" .Values.strategy) (eq (get .Values.strategy "type") "RollingUpdate") -}}
+{{- $ru := get .Values.strategy "rollingUpdate" | default dict -}}
+{{- if kindIs "map" $ru -}}
+{{- $surgeZero := and (hasKey $ru "maxSurge") (or (eq (toString (get $ru "maxSurge")) "0") (eq (toString (get $ru "maxSurge")) "0%")) -}}
+{{- $unavailZero := and (hasKey $ru "maxUnavailable") (or (eq (toString (get $ru "maxUnavailable")) "0") (eq (toString (get $ru "maxUnavailable")) "0%")) -}}
+{{- if and $surgeZero $unavailZero -}}
+{{- fail "strategy.rollingUpdate.maxSurge and maxUnavailable cannot both be 0" -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
 {{- end }}
 
 {{/*
@@ -262,6 +290,16 @@ ledgers in process memory, so horizontal scaling requires a shared durable store
 {{- $multiReplica := or (and (not .Values.autoscaling.enabled) (gt (int .Values.replicaCount) 1)) (and .Values.autoscaling.enabled (gt (int .Values.autoscaling.maxReplicas) 1)) -}}
 {{- if and (eq $storeModule "memory") $multiReplica -}}
 {{- fail "\n\nThe in-memory store (`store.module: memory`, the default) cannot be combined with replicaCount > 1 or autoscaling.maxReplicas > 1: each pod keeps its own copy of keys, group usage and ledgers in process memory.\n\nFix one of:\n  configure a shared durable store plugin in `config.store` (with `config.plugins.enabled: true`)\n  keep `replicaCount: 1` and `autoscaling.enabled: false` (or `autoscaling.maxReplicas: 1`)\n" -}}
+{{- end -}}
+{{- if and (eq $storeModule "memory") (kindIs "map" .Values.strategy) (eq (get .Values.strategy "type") "RollingUpdate") -}}
+{{- $ru := get .Values.strategy "rollingUpdate" | default dict -}}
+{{- $surgeVal := "" -}}
+{{- if and (kindIs "map" $ru) (hasKey $ru "maxSurge") (not (kindIs "invalid" (get $ru "maxSurge"))) -}}
+{{- $surgeVal = toString (get $ru "maxSurge") -}}
+{{- end -}}
+{{- if and (ne $surgeVal "0") (ne $surgeVal "0%") -}}
+{{- fail "the in-memory store (`store.module: memory`) cannot run surge pods during rolling updates; use `strategy.type: Recreate` or set `strategy.rollingUpdate.maxSurge: 0`" -}}
+{{- end -}}
 {{- end -}}
 {{- end -}}
 {{- end }}
@@ -315,6 +353,16 @@ so a longer name renders but never creates a pod.
 
 {{/* Check the names of the same Services that the chart renders. */}}
 {{- define "busbar.validateServices" -}}
+{{- $fullname := include "busbar.fullname" . -}}
+{{- if or (gt (len $fullname) 63) (not (regexMatch "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$" $fullname)) -}}
+{{- fail (printf "rendered resource name %q is not a valid Kubernetes DNS label (lowercase alphanumeric and '-', <= 63 chars); fix nameOverride/fullnameOverride" $fullname) -}}
+{{- end -}}
+{{- if .Values.governance.enabled -}}
+{{- $sts := include "busbar.statefulSetName" . -}}
+{{- if or (gt (len $sts) 52) (not (regexMatch "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$" $sts)) -}}
+{{- fail (printf "rendered StatefulSet name %q is not a valid Kubernetes DNS label <= 52 chars" $sts) -}}
+{{- end -}}
+{{- end -}}
 {{- $services := list "data" -}}
 {{- if (.Values.service.admin | default dict).enabled -}}
   {{- $services = append $services "admin" -}}
@@ -326,6 +374,9 @@ so a longer name renders but never creates a pod.
 {{- range $service := $services -}}
   {{- $key := printf "service.%s.nameOverride" $service -}}
   {{- $name := include "busbar.serviceName" (dict "root" $ "suffix" (printf "-%s" $service)) -}}
+  {{- if or (gt (len $name) 63) (not (regexMatch "^[a-z]([-a-z0-9]*[a-z0-9])?$" $name)) -}}
+    {{- fail (printf "rendered Service name %q for %s is not a valid Kubernetes Service DNS-1035 label" $name $service) -}}
+  {{- end -}}
   {{- if hasKey $owners $name -}}
     {{- fail (printf "%s and %s resolve to the same Service name %q" (get $owners $name) $key $name) -}}
   {{- end -}}
@@ -369,7 +420,7 @@ failureThreshold: {{ add 1 (div (add $budget (sub $period 1)) $period) }}
 {{- $governance := .Values.governance.enabled -}}
 {{- $targetKind := ternary "StatefulSet" "Deployment" $governance -}}
 {{- $targetName := ternary $statefulSet $deployment $governance -}}
-{{- $chartPattern := printf "^%s-v?[0-9]" (regexQuoteMeta $.Chart.Name) -}}
+{{- $chartPattern := printf "^%s-v?(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)([-_].*)?$" (regexQuoteMeta $.Chart.Name) -}}
 {{- range $kind := list "Deployment" "StatefulSet" -}}
 {{- range (lookup "apps/v1" $kind $.Release.Namespace "").items -}}
 {{- $labels := .metadata.labels | default dict -}}

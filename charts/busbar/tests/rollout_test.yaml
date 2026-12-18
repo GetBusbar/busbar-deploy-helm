@@ -155,3 +155,25 @@ tests:
     asserts:
       - failedTemplate:
           errorPattern: "/strategy/type.: value must be one of"
+  - it: rejects RollingUpdate with nonzero or implicit maxSurge on memory store
+    template: deployment.yaml
+    set:
+      strategy:
+        type: RollingUpdate
+    asserts:
+      - failedTemplate:
+          errorPattern: "cannot run surge pods during rolling updates"
+  - it: rejects simultaneous zero maxSurge and maxUnavailable
+    template: configmap.yaml
+    set:
+      config.plugins.enabled: true
+      config.store:
+        module: postgres
+      strategy:
+        type: RollingUpdate
+        rollingUpdate:
+          maxSurge: 0
+          maxUnavailable: 0
+    asserts:
+      - failedTemplate:
+          errorPattern: "cannot both be 0"

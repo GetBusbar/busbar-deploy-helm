@@ -38,8 +38,8 @@
           "type": "object",
           "additionalProperties": false,
           "properties": {
-            "maxSurge": { "type": ["integer", "string"] },
-            "maxUnavailable": { "type": ["integer", "string"] }
+            "maxSurge": { "oneOf": [ { "type": "integer", "minimum": 0 }, { "type": "string", "pattern": "^(0|[1-9][0-9]*)%$" } ] },
+            "maxUnavailable": { "oneOf": [ { "type": "integer", "minimum": 0 }, { "type": "string", "pattern": "^(0|[1-9][0-9]*)%$" } ] }
           }
         }
       },
@@ -100,7 +100,13 @@
         "config": { "type": ["object", "null"] },
         "auth": { "type": ["object", "null"] },
         "identity-providers": { "type": ["object", "null"] },
-        "plugins": { "type": ["object", "null"] }
+        "plugins": {
+          "type": ["object", "null"],
+          "properties": {
+            "enabled": { "type": "boolean" }
+          }
+        },
+        "store": { "type": "object" }
       }
     },
     "configMutability": {

@@ -206,8 +206,15 @@ for destination in repo/busbar oci://charts.example/busbar; do
   awk 'NR == 3 && $0 == "--destination" { skip = 1; next } skip { skip = 0; next } { print }' "$work/pull-args" |
     diff -u <(printf '%s\n' pull "$destination" "${chart_flags[@]}") -
   grep -Fxq "governance.handoffHolder=$(cat "$work/helm-holder")" "$work/helm-args"
+  grep -Eq '^/.+\.(tgz|tar\.gz)$' "$work/helm-args"
   expect_events 'create upgrade' preflight 'helm upgrade' 'get lease' delete
 done
+rm -f "$work/events"
+mkdir -p "$work/bad-schema"
+printf '{not json' > "$work/bad-schema/values.schema.json"
+status=0
+output=$(run_handoff upgrade "$work/bad-schema" 2>&1) || status=$?
+[[ $status == 1 && $output == *'could not inspect'* && ! -e $work/events && ! -e $work/lease ]] || exit 1
 rm -f "$work/events"
 run_handoff upgrade repo/empty
 expect_events 'create upgrade' preflight 'helm upgrade' 'get lease' delete

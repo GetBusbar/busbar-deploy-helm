@@ -121,8 +121,13 @@ archive_image() {
   printf '%s\n' "$values" | jq -er --argjson chart "$metadata" '
     def nonempty: strings | select(length > 0);
     (.image.repository | nonempty) as $repository
-    | (.image.tag | if . == null or . == "" then $chart.appVersion else . end | nonempty) as $tag
-    | "\($repository):\($tag)"
+    | (.image.digest | if type == "string" then sub("^@"; "") else "" end) as $digest
+    | if ($digest | length) > 0 then
+        "\($repository)@\($digest)"
+      else
+        (.image.tag | if . == null or . == "" then $chart.appVersion else . end | nonempty) as $tag
+        | "\($repository):\($tag)"
+      end
   ' || fail "cannot resolve the default image from $1"
 }
 
@@ -155,7 +160,14 @@ helm package "$root/charts/busbar" --destination "$out" >/dev/null
 
 archive="busbar-$version.tgz"
 image=$(archive_image "$out/$archive") || exit 1
-"$verify_image" "${image%:*}" "${image##*:}" || fail "default image verification failed for $image"
+case "$image" in
+  *@sha256:*)
+    "$verify_image" "${image%%@*}" "${image#*@}" || fail "default image verification failed for $image"
+    ;;
+  *)
+    "$verify_image" "${image%:*}" "${image##*:}" || fail "default image verification failed for $image"
+    ;;
+esac
 
 archive_status=$(status "$base/$archive") || exit 1
 if [ "$archive_status" = 200 ]; then
@@ -195,6 +207,7 @@ case "$code" in
       }
     ' "$root/docs/index.yaml" > "$out/backfill"
     [ -s "$out/backfill" ] || fail "no charts to backfill in docs/index.yaml"
+    : > "$out/backfill_uploads"
     while read -r digest url; do
       name=${url##*/}
       historical_status=$(status "$base/$name") \
@@ -209,8 +222,11 @@ case "$code" in
         || fail "backfill: cannot verify $name (expected digest $digest, actual digest unavailable)"
       actual=${actual%% *}
       [ "$actual" = "$digest" ] || fail "backfill: $name digest mismatch (expected $digest, actual $actual)"
-      [ "$historical_status" = 200 ] || put "$name" "$out/old/$name"
+      [ "$historical_status" = 200 ] || printf '%s\n' "$name" >> "$out/backfill_uploads"
     done < "$out/backfill"
+    while IFS= read -r name; do
+      put "$name" "$out/old/$name"
+    done < "$out/backfill_uploads"
     sed -E "s#https://(getbusbar\.com/helm|github\.com/GetBusbar/busbar-deploy-helm/releases/download/busbar-[^/]+)/#$base/#g" "$root/docs/index.yaml" > "$out/old/index.yaml"
     ;;
   *) fail "cannot read $base/index.yaml (HTTP $code)" ;;

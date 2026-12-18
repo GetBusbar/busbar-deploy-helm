@@ -21,6 +21,12 @@ tests:
           content: "--fail"
       - contains:
           path: spec.containers[0].args
+          content: "--location"
+      - contains:
+          path: spec.containers[0].args
+          content: "--max-redirs"
+      - contains:
+          path: spec.containers[0].args
           content: "--retry-max-time"
   - it: declares CPU and memory requests and limits for quota admission
     asserts:

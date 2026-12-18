@@ -183,3 +183,10 @@ tests:
     asserts:
       - hasDocuments:
           count: 1
+  - it: refuses boolean and list values in secrets.data
+    template: secret.yaml
+    set:
+      secrets.data.FLAG: true
+    asserts:
+      - failedTemplate:
+          errorPattern: '^secrets\.data\.FLAG must be a string'
