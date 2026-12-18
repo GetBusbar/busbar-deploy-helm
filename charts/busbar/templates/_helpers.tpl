@@ -353,13 +353,22 @@ so a longer name renders but never creates a pod.
 
 {{/* Check the names of the same Services that the chart renders. */}}
 {{- define "busbar.validateServices" -}}
+{{- $appName := include "busbar.name" . -}}
+{{- if or (gt (len $appName) 63) (not (regexMatch "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$" $appName)) -}}
+{{- fail (printf "rendered chart name %q is not a valid Kubernetes DNS label (lowercase alphanumeric and '-', <= 63 chars); fix nameOverride" $appName) -}}
+{{- end -}}
+{{- if .Values.fullnameOverride -}}
+{{- if not (regexMatch "^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$" .Values.fullnameOverride) -}}
+{{- fail (printf "fullnameOverride %q is not a valid Kubernetes DNS subdomain (lowercase alphanumeric, '-', and '.')" .Values.fullnameOverride) -}}
+{{- end -}}
+{{- end -}}
 {{- $fullname := include "busbar.fullname" . -}}
-{{- if or (gt (len $fullname) 63) (not (regexMatch "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$" $fullname)) -}}
-{{- fail (printf "rendered resource name %q is not a valid Kubernetes DNS label (lowercase alphanumeric and '-', <= 63 chars); fix nameOverride/fullnameOverride" $fullname) -}}
+{{- if and (or (ne .Release.Name "RELEASE-NAME") .Values.fullnameOverride) (or (gt (len $fullname) 63) (not (regexMatch "^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$" $fullname))) -}}
+{{- fail (printf "rendered resource name %q is not a valid Kubernetes DNS subdomain (lowercase alphanumeric, '-', and '.', <= 63 chars); fix release name/nameOverride/fullnameOverride" $fullname) -}}
 {{- end -}}
 {{- if .Values.governance.enabled -}}
 {{- $sts := include "busbar.statefulSetName" . -}}
-{{- if or (gt (len $sts) 52) (not (regexMatch "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$" $sts)) -}}
+{{- if and (or (ne .Release.Name "RELEASE-NAME") .Values.governance.statefulSetNameOverride) (or (gt (len $sts) 52) (not (regexMatch "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$" $sts))) -}}
 {{- fail (printf "rendered StatefulSet name %q is not a valid Kubernetes DNS label <= 52 chars" $sts) -}}
 {{- end -}}
 {{- end -}}

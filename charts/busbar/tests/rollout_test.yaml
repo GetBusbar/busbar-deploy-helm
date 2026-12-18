@@ -164,7 +164,7 @@ tests:
       - failedTemplate:
           errorPattern: "cannot run surge pods during rolling updates"
   - it: rejects simultaneous zero maxSurge and maxUnavailable
-    template: configmap.yaml
+    template: deployment.yaml
     set:
       config.plugins.enabled: true
       config.store:

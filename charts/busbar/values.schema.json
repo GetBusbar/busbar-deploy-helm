@@ -105,8 +105,7 @@
           "properties": {
             "enabled": { "type": "boolean" }
           }
-        },
-        "store": { "type": "object" }
+        }
       }
     },
     "configMutability": {
