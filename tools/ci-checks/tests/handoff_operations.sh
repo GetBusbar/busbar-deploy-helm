@@ -227,6 +227,14 @@ status=0
 output=$(PULL_ERROR=1 run_handoff upgrade repo/missing 2>&1) || status=$?
 [[ $status == 1 && $output == *'could not inspect'* && ! -e $work/events && ! -e $work/lease ]] || exit 1
 
+# A denied Lease permission must clean up the chart pulled for inspection.
+rm -f "$work/pull-args"
+status=0
+output=$(TMPDIR="$work" DENIED_VERB=delete run_handoff upgrade repo/empty 2>&1) || status=$?
+[[ $status == 1 && $output == *"grant 'delete' on leases.coordination.k8s.io"* && ! -e $work/events ]] || exit 1
+pull_dir=$(sed -n '4p' "$work/pull-args")
+[[ -n $pull_dir && ! -e $pull_dir ]] || { echo "permission denial left chart directory: $pull_dir" >&2; exit 1; }
+
 for operation in rollback upgrade; do
   destination=$chart
   extra_args=(--wait --timeout 2m)
@@ -432,6 +440,17 @@ run_handoff upgrade "$work/umbrella-deps-unpacked.tgz"
 holder_id=$(cat "$work/helm-holder")
 grep -Fxq "busbar-a.governance.handoffHolder=$holder_id" "$work/helm-args"
 grep -Fxq "busbar-b.governance.handoffHolder=$holder_id" "$work/helm-args"
+
+# A root holder must share the Lease identity with both dependency aliases.
+for root_file in values.schema.json values.yaml; do
+  cp "$chart/$root_file" "$work/umbrella-deps/$root_file"
+  run_handoff upgrade "$work/umbrella-deps"
+  holder_id=$(cat "$work/helm-holder")
+  grep -Fxq "governance.handoffHolder=$holder_id" "$work/helm-args"
+  grep -Fxq "busbar-a.governance.handoffHolder=$holder_id" "$work/helm-args"
+  grep -Fxq "busbar-b.governance.handoffHolder=$holder_id" "$work/helm-args"
+  rm "$work/umbrella-deps/$root_file"
+done
 
 # Umbrella with nested .tgz dependencies, distractor archives (gateway-helm, busbar-ui),
 # unquoted :9090 YAML scalar, and non-ASCII UTF-8 schema description (checked locally, packaged, and via remote helm pull).

@@ -43,6 +43,7 @@
           }
         }
       },
+      "dependencies": { "rollingUpdate": ["type"] },
       "if": { "required": ["type"], "properties": { "type": { "const": "Recreate" } } },
       "then": { "not": { "required": ["rollingUpdate"] } }
     },
