@@ -148,6 +148,16 @@ tests:
     asserts:
       - failedTemplate:
           errorPattern: "/strategy.: .not. failed"
+  - it: rejects a rollingUpdate block when strategy.type is removed
+    template: deployment.yaml
+    set:
+      strategy:
+        type: null
+        rollingUpdate:
+          maxSurge: 1
+    asserts:
+      - failedTemplate:
+          errorPattern: "/strategy.*type.*required.*rollingUpdate"
   - it: rejects an unknown strategy type
     template: deployment.yaml
     set:

@@ -277,10 +277,7 @@ chart_supports_handoff_holder() {
       if schema
         s = parse_json.call(schema)
         exit 2 unless s.is_a?(Hash)
-        if s.dig("properties", "governance", "properties", "handoffHolder")
-          puts "top"
-          exit 0
-        end
+        found << "top" if s.dig("properties", "governance", "properties", "handoffHolder")
         props = s["properties"]
         if props.is_a?(Hash)
           props.each do |k, v|
@@ -290,10 +287,7 @@ chart_supports_handoff_holder() {
       elsif vals
         y = parse_yaml.call(vals)
         if y.is_a?(Hash)
-          if y["governance"].is_a?(Hash) && y["governance"].key?("handoffHolder")
-            puts "top"
-            exit 0
-          end
+          found << "top" if y["governance"].is_a?(Hash) && y["governance"].key?("handoffHolder")
           y.each do |k, v|
             found << "sub:#{k}" if v.is_a?(Hash) && v["governance"].is_a?(Hash) && v["governance"].key?("handoffHolder")
           end
@@ -337,7 +331,7 @@ chart_supports_handoff_holder() {
     if [[ -n $out ]]; then
       while IFS= read -r line; do
         if [[ $line == top ]]; then
-          handoff_holder_prefixes=("")
+          handoff_holder_prefixes+=("")
         elif [[ $line == sub:* ]]; then
           handoff_holder_prefixes+=("${line#sub:}.")
         fi
@@ -431,13 +425,6 @@ if [[ $operation == upgrade ]]; then
   fi
 fi
 
-for verb in create get delete; do
-  if ! allowed=$("$kubectl_bin" "${kube_args[@]}" auth can-i "$verb" leases.coordination.k8s.io) || [[ $allowed != yes ]]; then
-    echo "handoff $operation: grant '$verb' on leases.coordination.k8s.io in namespace '$namespace' (context '${target[1]}') before retrying" >&2
-    exit 1
-  fi
-done
-
 get_lease() {
   "$kubectl_bin" "${kube_args[@]}" get leases.coordination.k8s.io "$lease" -o json
 }
@@ -474,6 +461,14 @@ release_lease() {
   exit "$status"
 }
 trap release_lease EXIT
+
+for verb in create get delete; do
+  if ! allowed=$("$kubectl_bin" "${kube_args[@]}" auth can-i "$verb" leases.coordination.k8s.io) || [[ $allowed != yes ]]; then
+    echo "handoff $operation: grant '$verb' on leases.coordination.k8s.io in namespace '$namespace' (context '${target[1]}') before retrying" >&2
+    exit 1
+  fi
+done
+
 # Record signals during acquisition so a successful create can still be cleaned up.
 trap 'interrupted=129' HUP
 trap 'interrupted=130' INT
