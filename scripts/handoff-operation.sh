@@ -127,6 +127,8 @@ chart_supports_handoff_holder() {
   inspect_local_chart() {
     local target=$1
     local out=
+    local inspect_rc=0
+    # Ruby exits 1 on an uncaught exception, so status 3 is the explicit "unsupported" answer.
     out=$(ruby -Eutf-8:utf-8 -ryaml -rdate -rjson -rtempfile -e '
       target = ARGV[0]
       parse_json = lambda do |bytes|
@@ -144,6 +146,14 @@ chart_supports_handoff_holder() {
           warn "handoff: malformed chart YAML: #{e.message}"
           exit 2
         end
+      end
+      # JSON Schema allows boolean subschemas, so stop at any level that is not a mapping.
+      declares_holder = lambda do |node|
+        %w[properties governance properties handoffHolder].each do |level|
+          return false unless node.is_a?(Hash)
+          node = node[level]
+        end
+        node ? true : false
       end
       tar_list = lambda do |archive|
         out = IO.popen(["tar", "-tzf", archive], "rb", &:read)
@@ -277,11 +287,11 @@ chart_supports_handoff_holder() {
       if schema
         s = parse_json.call(schema)
         exit 2 unless s.is_a?(Hash)
-        found << "top" if s.dig("properties", "governance", "properties", "handoffHolder")
+        found << "top" if declares_holder.call(s)
         props = s["properties"]
         if props.is_a?(Hash)
           props.each do |k, v|
-            found << "sub:#{k}" if v.is_a?(Hash) && v.dig("properties", "governance", "properties", "handoffHolder")
+            found << "sub:#{k}" if declares_holder.call(v)
           end
         end
       elsif vals
@@ -308,7 +318,7 @@ chart_supports_handoff_holder() {
             if sub_schema
               s = parse_json.call(sub_schema)
               exit 2 unless s.is_a?(Hash)
-              found << "sub:#{key}" if s.dig("properties", "governance", "properties", "handoffHolder")
+              found << "sub:#{key}" if declares_holder.call(s)
             elsif sub_vals
               y = parse_yaml.call(sub_vals)
               found << "sub:#{key}" if y.is_a?(Hash) && y["governance"].is_a?(Hash) && y["governance"].key?("handoffHolder")
@@ -325,9 +335,14 @@ chart_supports_handoff_holder() {
       elsif uninspected
         exit 2
       else
-        exit 1
+        exit 3
       end
-    ' "$target") || return $?
+    ' "$target") || inspect_rc=$?
+    case $inspect_rc in
+      0) ;;
+      3) return 1 ;;
+      *) return 2 ;;
+    esac
     if [[ -n $out ]]; then
       while IFS= read -r line; do
         if [[ $line == top ]]; then
@@ -338,7 +353,7 @@ chart_supports_handoff_holder() {
       done <<< "$out"
       return 0
     fi
-    return 1
+    return 2
   }
 
   local rc=0

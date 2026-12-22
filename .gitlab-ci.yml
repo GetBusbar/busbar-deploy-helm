@@ -114,7 +114,7 @@ mirror:
   stage: publish
   tags: [native]
   timeout: 6h
-  needs: []
+  needs: ["chart-tests"]
   cache: []
   resource_group: github-mirror
   rules:
