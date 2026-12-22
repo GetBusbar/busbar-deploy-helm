@@ -51,10 +51,11 @@ for redir in "301 Moved Permanently" "302 Found"; do
     close $server;
     my $result = system(@ARGV, $url);
     waitpid($pid, 0);
+    die "HTTP fixture failed" if $result == (47 << 8) && $? != 0;
     exit($result == -1 || ($result & 127) ? 1 : $result >> 8);
   ' -- curl --disable --noproxy '*' --max-time 5 --fail --location --max-redirs 0 --silent --output /dev/null --write-out '%{http_code}') || r_status=$?
-  if [ "$r_status" -eq 0 ]; then
-    printf 'expected HTTP %s redirect to fail health probe, got exit 0 (HTTP %s)\n' "$redir" "$r_code" >&2
+  if [ "$r_status" -ne 47 ] || [ "$r_code" != "${redir%% *}" ]; then
+    printf 'expected curl --max-redirs 0 to exit 47 on HTTP %s, got exit %s and HTTP %s\n' "${redir%% *}" "$r_status" "$r_code" >&2
     exit 1
   fi
 done

@@ -215,6 +215,29 @@ printf '{not json' > "$work/bad-schema/values.schema.json"
 status=0
 output=$(run_handoff upgrade "$work/bad-schema" 2>&1) || status=$?
 [[ $status == 1 && $output == *'could not inspect'* && ! -e $work/events && ! -e $work/lease ]] || exit 1
+
+# A valid boolean subschema must not hide the holder declared by the root chart.
+rm -f "$work/events" "$work/helm-args"
+mkdir -p "$work/bool-schema"
+printf '%s\n' '{"properties":{"governance":{"properties":{"handoffHolder":{"type":"string"}}},"sub":{"properties":{"governance":true}}}}' > "$work/bool-schema/values.schema.json"
+run_handoff upgrade "$work/bool-schema"
+grep -Fxq "governance.handoffHolder=$(cat "$work/helm-holder")" "$work/helm-args" || {
+  echo "holder missing for chart with a boolean governance subschema" >&2
+  exit 1
+}
+
+# An unexpected inspection failure must stop the upgrade, not read as an unsupported chart.
+rm -f "$work/events"
+mkdir -p "$work/unreadable"
+printf '%s\n' 'governance: {handoffHolder: ""}' > "$work/unreadable/values.yaml"
+chmod 000 "$work/unreadable/values.yaml"
+status=0
+output=$(run_handoff upgrade "$work/unreadable" 2>&1) || status=$?
+[[ $status == 1 && $output == *'could not inspect'* && ! -e $work/events && ! -e $work/lease ]] || {
+  echo "unreadable chart values did not stop the upgrade (exit $status): $output" >&2
+  exit 1
+}
+
 rm -f "$work/events"
 run_handoff upgrade repo/empty
 expect_events 'create upgrade' preflight 'helm upgrade' 'get lease' delete
