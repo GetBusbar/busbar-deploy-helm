@@ -555,6 +555,14 @@ fn chart_publish_is_serialized() {
     );
 }
 
+/// The public mirror must not start until chart-tests has passed for the same commit or release tag.
+#[test]
+fn mirror_waits_for_chart_tests() {
+    let body = job_body(&ci_text(), "mirror");
+    assert!(body.contains("  needs: [\"chart-tests\"]\n"), "{body}");
+    assert!(!body.contains("needs: []"), "{body}");
+}
+
 /// chart-tests runs on the Mac host: no Linux cgroup telemetry that can only ever print nothing.
 #[test]
 fn no_linux_cgroup_telemetry() {
