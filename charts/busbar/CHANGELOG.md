@@ -1,5 +1,114 @@
 # Changelog
 
+## 0.4.0
+
+- **Deployment upgrades stop the old pods first.** The Deployment now renders `strategy.type: Recreate` by default (new `strategy` value). With no strategy Kubernetes used `RollingUpdate`, which ran the old and new busbar versions (e.g. 1.5.5 and 1.6.0) against the same store during `helm upgrade`. Upgrades now have a short outage while the old pods stop; set `strategy.type: RollingUpdate` to opt back in when both versions may share the store.
+
+- **Store-plugin boot guard covers every mode.** A non-memory `config.store.module` without `config.plugins.enabled: true` now fails the render in Deployment mode too (and in governance mode when `config.store` is set), instead of rendering a config busbar 1.6.0 exits 1 on. Previously only `governance.store.module` was checked.
+
+- **preStop sleep only on Kubernetes 1.30+.** `lifecycle.preStop.sleep` (PodLifecycleSleepAction) is on by default only from 1.30, and older API servers reject the resulting handler-less preStop. The chart now renders the hook only when the cluster reports 1.30 or later.
+
+- **Handoff checks match this chart's workloads only.** The live-render handoff guard and `scripts/handoff-preflight.sh` now require `app.kubernetes.io/name` to equal the chart name, so a sibling subchart in the same umbrella release no longer blocks upgrades. `handoff-preflight.sh` takes `--name <nameOverride>` for renamed charts.
+
+- **The packaged chart carries its LICENSE.** `helm package` includes `charts/busbar/LICENSE` (Apache-2.0), so the .tgz a user downloads states the terms the chart is distributed under. The chart holds no third-party code; the image it deploys carries the engine's NOTICE and THIRD-PARTY-LICENSES under /licenses.
+
+- **Config shapes 1.6 accepts.** 1.6 refuses a non-loopback data listener without TLS unless the operator accepts the plaintext in writing (BUSBAR-3172), and the chart does not write that acceptance by default. **BREAKING:** an install now needs one of `dataTLS.enabled=true` with `dataTLS.existingSecret`, or `dataTLS.acceptPlaintext=true` (renders `listen_insecure_transport`, reason in `dataTLS.plaintextReason`), or your own `config.listen_insecure_transport`; with none the render fails naming both values. README, values comments, help text and CI fixtures put `models` under `pools:` (a root `models:` is refused in 1.6).
+
+- **Auth chain in examples and fixtures.** busbar 1.6 refuses an empty `auth.chain` at boot; the README, values comments, empty-config help text and CI fixtures now use the explicit open relay `chain: [anonymous]` with `role_bindings.anonymous`. The chart itself never rendered a chain, so rendered output is unchanged.
+
+- **Config format and admin token (busbar 1.6).** config.yaml now starts with `config_version: 1`, without which 1.6 treats the read-only ConfigMap as a 1.5 file and refuses to boot. With `governance.enabled` the chart renders the 1.6 operator credential, `identity-providers.admin-tokens.settings.sha256: "${<governance.adminTokenEnv>}"`, instead of the refused 1.5 `token:` form. **BREAKING:** `governance.adminTokenEnv` now defaults to `ADMIN_TOKEN_SHA256` and the Secret key must hold the SHA-256 (64 lower-case hex) of the admin token, not the token. Upgrade step: before `helm upgrade`, replace the Secret value that held the token in `BUSBAR_ADMIN_TOKEN` with its digest under `ADMIN_TOKEN_SHA256` (`printf %s "$TOKEN" | sha256sum`), or keep your key name and set `governance.adminTokenEnv` to it; the token itself is what clients keep sending. The chart now renders `Secret.data` instead of write-only `stringData` so removed keys are deleted on future upgrades; keys dropped in the same upgrade that moves off `stringData` (such as `BUSBAR_ADMIN_TOKEN` or a removed provider key) need one manual removal from the live Secret. `config.config_version` is chart-managed.
+
+- **Startup probe and `/readyz` readiness.** A `startupProbe` on `/livez` (HTTPS with `dataTLS`) is sized from `startupProbe.conditionalRecordsPlanes` (default 7), `extraBudgetSeconds` and `periodSeconds` to cover the engine's 200 + 105 x P second first-start budget (default 94 x 10 s = 940 s), so a replica waiting on a shared store's first start or a 1.5.5 upgrade boot is no longer killed by liveness after about 35 s. Readiness now probes `/readyz`.
+
+- **Default memory limit raised from 256Mi to 1Gi** on the Deployment and the governance StatefulSet, to leave room for the engine's in-RAM audit buffer. A `resources.limits.memory` you set still wins.
+
+- **BREAKING: `configMutability.mode=overlay` and `configMutability.overlayFile` removed.** busbar 1.6 refuses `config.overlay` (config lives in config.yaml and the Store). The chart now fails the render for `mode: overlay` (the schema enum rejects it) and for a user-set `config.config.overlay`. For admin-API config mutation use `configMutability.mode=none` with `config.config.locked: false`. `ci/overlay-values.yaml` is replaced by `ci/mutable-values.yaml`; values.yaml, NOTES and READMEs describe 1.6.
+
+- **Governance StatefulSet upgrades no longer fail on every chart release.** The
+  `volumeClaimTemplates` carried the chart-version and appVersion labels, and that field is
+  immutable, so `helm upgrade` to any newer chart was rejected. They now carry only the stable
+  selector labels. For the one-time migration from before 0.4.0, confirm the PVC
+  retention policy is `Retain` and keep the StatefulSet and claim template names.
+  Run `kubectl --context <context> -n <namespace> delete statefulset <release-fullname> --cascade=foreground`
+  or pause with `governance.workloadPaused=true` if the outgoing chart supports it.
+  Wait for the pod to terminate and confirm the PVC remains with
+  `kubectl --context <context> -n <namespace> get pvc <claim-name>`. Run
+  `scripts/handoff-upgrade.sh --kube-context <context> <namespace> <release-name> <chart>`
+  with governance enabled and unpaused. The replacement mounts the existing PVC
+  after the old writer exits.
+- **Cross-mode reversions require a quiescence preflight.** After removing the
+  old workload, run
+  `scripts/handoff-rollback.sh --kube-context <context> <namespace> <release-name> <revision>`.
+  Both handoff scripts hold the `handoff-<release>` Lease through preflight and
+  the Helm command. Direct `helm rollback` across
+  workload modes is unsupported because Helm replays stored manifests without
+  rendering templates.
+  Use the same context for all migration and recovery commands. Pass
+  `--context <context>` to every `kubectl` command and `--kube-context <context>`
+  to the handoff scripts and Helm. With a
+  custom kubeconfig, pass `--kubeconfig <path>` with the same path to every command.
+- The governance StatefulSet name is capped at 52 characters, so the controller's
+  `controller-revision-hash` pod label fits in 63. Longer names previously rendered but never
+  created a pod.
+- With governance enabled, a `governance.dbPath` that is relative, sits at `/`, or whose
+  directory is `/etc`, `/tmp` or under `/etc/busbar` now fails the render. The PVC mounts at that
+  directory, so these previously rendered a pod the API server rejects (duplicate or invalid
+  mountPath) or shadowed the image's `/etc/busbar` files.
+- The values schema types `config.config`, `config.auth`, `config.identity-providers` and
+  `config.plugins` as maps (or null), so a scalar or list there gets a schema error naming the key instead
+  of a template type error.
+- `config.tls` is always chart-managed (use `dataTLS`); set alone it left the probes and the
+  helm test speaking HTTP to an HTTPS listener.
+- A missing governance admin token key now gets the detailed error naming the key, and
+  `config: null` gets the "config is REQUIRED" message instead of a template type error.
+- `autoscaling.targetCPUUtilizationPercentage` accepts values above 100 (it is a percentage of
+  the CPU request).
+- The helm test pod no longer carries the workload selector labels, so the HPA (which selects
+  pods through the Deployment selector) no longer counts the request-less curl pod and stalls
+  CPU autoscaling while a test pod exists. It is labelled `app.kubernetes.io/component: test`.
+- `checksum/config` and `checksum/secret` hash only the rendered data, so a chart or appVersion
+  bump with unchanged config no longer rolls the pods. The checksum format changes once, so the
+  upgrade to this chart rolls them one last time.
+- NOTES no longer tell a `config.store` user to set `governance.store.module`.
+- NOTES no longer fail when `configMutability` is null (they apply the same `locked` default as
+  the ConfigMap), and use `curl -k` for the health hints when the data listener terminates TLS.
+- NOTES report the effective store module and config lock when they come from `config` or an
+  `existingConfigMap`.
+- `bump_chart.py` exits 2 (not 1, "not newer") for malformed versions and warns when it cannot
+  rewrite the Artifact Hub image annotation.
+  A mode flag with the wrong argument count prints usage (exit 2) instead of a traceback, and a
+  version argument whose numeric part is too long for Python's int is reported as malformed (exit 2) instead of crashing.
+
+## 0.3.1
+
+- Empty admin namespace allowlists now deny admin ingress instead of allowing every source.
+- Governance adds its admin identity provider beside existing data providers and validates only chart-generated credentials and stores.
+- Reject duplicate chart-managed listener/TLS config and missing data TLS Secrets at render time.
+- Existing ConfigMaps can explicitly supply a provider catalog with `existingConfigMapHasProviders: true`.
+- Service names reserve space for suffixes without renaming workloads.
+- Correct admin access and ConfigMap reload instructions.
+- Release automation respects SemVer prerelease precedence, rejects malformed versions and surfaces upstream API failures.
+- Health-test pods no longer receive an unused Kubernetes API credential.
+- Run chart regression and release-script tests in CI.
+
+## 0.3.0
+
+- **appVersion 1.6.0.**
+- **BREAKING: `adminInsecure` is removed.** busbar 1.6.0 refuses `admin_insecure`, so the chart no
+  longer renders it. Exposing the admin plane (`service.admin.enabled=true`) now requires
+  `adminTLS.enabled=true`; the render fails otherwise. A values file that still sets `adminInsecure`
+  gets no waiver.
+- `helm unittest` suite (`charts/busbar/tests`) asserts the secure defaults: non-root, uid/gid
+  65532, `readOnlyRootFilesystem`, no privilege escalation, `drop: [ALL]`, and that
+  `admin_insecure` is never rendered.
+- `adminTLS.enabled=true` with neither `adminTLS.certManager.enabled` nor `adminTLS.existingSecret`
+  now fails the render instead of producing a pod that mounts a Secret named `""` and never
+  starts. A second unittest suite pins the admin TLS wiring: loopback by default with no cert,
+  the cert-manager `Certificate` writes the Secret the pod mounts, and an exposed admin plane
+  always gets a `client_ca`.
+- The `ci/*-values.yaml` install tests pin `image.tag` to a published 1.6.0 pre-release build,
+  because `getbusbar/busbar:1.6.0` is not on Docker Hub until busbar 1.6.0 ships.
+
 ## 0.2.8
 
 Chart 0.2.7 / appVersion 1.5.3 could not boot by any documented route. Three defects, all
