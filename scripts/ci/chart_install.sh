@@ -50,3 +50,36 @@ for fixture in default governance mutable; do
   }
   helm uninstall "$release" --wait
 done
+
+echo "== install admin-mtls (ephemeral Secrets)"
+tls_dir="$chart_tools/admin-mtls"
+mkdir -p "$tls_dir"
+openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes \
+  -keyout "$tls_dir/ca.key" -out "$tls_dir/ca.crt" -days 1 -subj "/CN=busbar-ci-ca" >/dev/null 2>&1
+openssl req -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes \
+  -keyout "$tls_dir/tls.key" -out "$tls_dir/server.csr" -subj "/CN=t-admin-mtls-busbar-admin" >/dev/null 2>&1
+openssl x509 -req -in "$tls_dir/server.csr" -CA "$tls_dir/ca.crt" -CAkey "$tls_dir/ca.key" \
+  -CAcreateserial -out "$tls_dir/tls.crt" -days 1 >/dev/null 2>&1
+kubectl create secret tls ci-admin-server-tls --cert="$tls_dir/tls.crt" --key="$tls_dir/tls.key"
+kubectl create secret generic ci-admin-client-ca --from-file=ca.crt="$tls_dir/ca.crt"
+helm install t-admin-mtls charts/busbar -f charts/busbar/ci/default-values.yaml \
+  --set service.admin.enabled=true \
+  --set adminTLS.enabled=true \
+  --set adminTLS.existingSecret=ci-admin-server-tls \
+  --set adminTLS.clientCASecret=ci-admin-client-ca \
+  --wait --timeout 18m || {
+  status=$?
+  kubectl get pods -o wide || true
+  kubectl describe pods || true
+  kubectl logs -l "app.kubernetes.io/instance=t-admin-mtls" --tail=100 --all-containers || true
+  exit "$status"
+}
+helm test t-admin-mtls --timeout 3m || {
+  status=$?
+  kubectl get pods -o wide || true
+  kubectl describe pods || true
+  kubectl logs -l "app.kubernetes.io/instance=t-admin-mtls" --tail=100 --all-containers || true
+  exit "$status"
+}
+helm uninstall t-admin-mtls --wait
+kubectl delete secret ci-admin-server-tls ci-admin-client-ca --ignore-not-found

@@ -50,6 +50,7 @@ tests:
     template: statefulset.yaml
     set:
       governance.enabled: true
+      governance.acceptEphemeralMemory: true
       governance.persistence.mountPath: /data
       secrets.data.ADMIN_TOKEN_SHA256: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
     asserts:
@@ -72,7 +73,14 @@ tests:
       service.admin.enabled: true
     asserts:
       - failedTemplate:
-          errorPattern: busbar 1.6.0 has no insecure waiver
+          errorPattern: 'this chart does not allow disabling admin mTLS via admin_require_mtls: false'
+  - it: blocks config.admin_require_mtls=false in inline config
+    template: deployment.yaml
+    set:
+      config.admin_require_mtls: false
+    asserts:
+      - failedTemplate:
+          errorPattern: config\.admin_require_mtls=false is blocked by this chart
   - it: configures graceful termination and preStop drain sleep by default
     template: deployment.yaml
     capabilities:

@@ -83,6 +83,7 @@ tests:
     template: statefulset.yaml
     set:
       governance.enabled: true
+      governance.acceptEphemeralMemory: true
       secrets.data.ADMIN_TOKEN_SHA256: "0000000000000000000000000000000000000000000000000000000000000000"
     asserts:
       - equal:

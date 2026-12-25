@@ -70,6 +70,8 @@ for tag in v1.6.0 "chart-v0$version" "chart-v$version-rc.1" chart-v1.2; do
   t "refuses malformed tag $tag" refuses "chart-vX.Y.Z" CI_COMMIT_TAG="$tag" CI_COMMIT_REF_PROTECTED=true
 done
 t "refuses tag != Chart.yaml" refuses "Chart.yaml" CI_COMMIT_TAG=chart-v9.9.9 CI_COMMIT_REF_PROTECTED=true
+t "refuses half-configured HELM_SIGN_KEY without keyring" refuses "HELM_SIGN_KEY and HELM_SIGN_KEYRING must both be set" \
+  CI_COMMIT_TAG="chart-v$version" CI_COMMIT_REF_PROTECTED=true HELM_SIGN_KEY="Busbar Release" PUBLISH_REMOTE="$tmp/nonexistent-remote"
 
 # --- CI PATH lock: when CI is set and CURL/HELM_REPO_URL are unset, publish_chart.sh locks PATH to
 # $chart_tools/{darwin,linux}-arm64 plus read-only system dirs, ignoring poisoned tools on inherited PATH.

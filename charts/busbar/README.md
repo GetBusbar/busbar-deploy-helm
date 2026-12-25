@@ -9,13 +9,14 @@ busbar runs **two listeners**:
 - **Data plane** (`0.0.0.0:8080`) — public LLM proxy traffic.
 - **Admin plane** (`admin_listen`, default loopback `127.0.0.1:8081`) — the runtime admin API.
 
-busbar has a **boot-guard**: a non-loopback `admin_listen` *refuses to boot* unless it requires
-mTLS (`admin_tls` with a client CA); 1.6.0 has no insecure waiver. This chart honors that
-guard — see [Admin plane](#admin-plane) below.
+busbar has a **boot-guard**: by default a non-loopback `admin_listen` *refuses to boot* unless it
+requires mTLS (`admin_tls` with a client CA). Although the 1.6.0 engine accepts
+`admin_require_mtls: false`, this chart blocks that override and always enforces mTLS when exposing
+the admin plane. See [Admin plane](#admin-plane) below.
 
 ## Installing
 
-> **Repository availability:** `https://getbusbar.com/helm` is populated on the first `chart-v0.4.0+` (Busbar `1.6.0`) publish. Until then, `https://getbusbar.github.io/busbar-deploy-helm` serves the `0.2.10` (`1.5.5`) chart, or install directly from a local checkout of `charts/busbar`. Chart `.tgz` archives are SHA-256 indexed in `index.yaml` and are not currently Helm `.prov` signed.
+> **Repository availability:** `https://getbusbar.com/helm` is populated on the first `chart-v0.4.0+` (Busbar `1.6.0`) publish. Until then, `https://getbusbar.github.io/busbar-deploy-helm` serves the `0.2.10` (`1.5.5`) chart, or install directly from a local checkout of `charts/busbar`. Chart `.tgz` archives are SHA-256 indexed in `index.yaml`; `scripts/ci/publish_chart.sh` supports optional Helm `.prov` signing when `HELM_SIGN_KEY` and `HELM_SIGN_KEYRING` are configured in the release environment.
 
 ```console
 helm repo add busbar https://getbusbar.github.io/busbar-deploy-helm
@@ -79,8 +80,11 @@ config:
 EOF
 ```
 
-Secrets are injected as environment variables from a Kubernetes Secret and referenced from the
-config by **secret reference** (`api_key: { env: ANTHROPIC_KEY }`) - busbar 1.5.x removed the old
+Secrets are injected as environment variables (`secrets.mountMode: env`, default) or mounted as
+read-only `0400` files under `secrets.mountPath` (`secrets.mountMode: file` or `both`, with
+optional `secrets.items` key projections) from a Kubernetes Secret and referenced from the config
+by **secret reference** (`api_key: { env: ANTHROPIC_KEY }` or
+`api_key: { file: /etc/busbar/secrets/ANTHROPIC_KEY }`) - busbar 1.5.x removed the old
 `*_env` string fields. The provider catalog ships inside the image at `/etc/busbar/providers.yaml`;
 only set `providersCatalog` to override it.
 
@@ -110,15 +114,28 @@ alone cannot see the change.
 ## Admin plane
 
 The admin plane is **not exposed** by default. To reach it cluster-wide, set
-`service.admin.enabled=true` — which binds `admin_listen: 0.0.0.0:8081`. Because of the boot-guard
-you must ALSO enable `adminTLS.enabled=true` (mTLS, ideally via cert-manager). There is no
-insecure waiver. Set `adminTLS.clientCASecret` to a trust-bundle-only Secret containing
-`ca.crt`, including when cert-manager issues the server certificate. The pod mounts only `ca.crt`.
+`service.admin.enabled=true`, which binds `admin_listen: 0.0.0.0:8081`. Because of the boot-guard
+you must ALSO enable `adminTLS.enabled=true` (mTLS, ideally via cert-manager). This chart blocks
+`config.admin_require_mtls: false`. Set `adminTLS.clientCASecret` to a trust-bundle-only Secret
+containing `ca.crt`, including when cert-manager issues the server certificate. The pod mounts only
+`ca.crt`.
 
 If you enable the admin Service without it, the chart **fails the render** with a clear message.
 
+### TLS certificate rotation
+
+busbar loads TLS certificates and client CAs once at startup. Renewing a cert-manager Certificate
+(90-day duration, renewed 15 days before expiry) or updating `adminTLS`/`dataTLS` Secrets does not
+take effect until the pod restarts. You can trigger restarts automatically by setting
+`tlsReloader.stakater.enabled=true` (adds `secret.reloader.stakater.com/reload` listing all active
+TLS Secrets on the Deployment or StatefulSet, requiring Stakater Reloader in the cluster), or
+manually by updating `tlsReloader.rolloutTrigger` on `helm upgrade` or running
+`kubectl rollout restart`.
+
 When `networkPolicy.enabled=true`, an empty `networkPolicy.admin.allowedNamespaces` list denies
-admin ingress; add namespace names to allow those sources. Data-plane ingress remains open.
+admin ingress; add namespace names to allow those sources. Data-plane ingress remains open unless
+`networkPolicy.data.ingressFrom` is set, and egress is unrestricted unless
+`networkPolicy.egress.enabled=true` is set.
 
 ## Governance
 
@@ -259,7 +276,9 @@ referenced from `auth.admin_auth`. The chart renders that shape for you.
 
 `memory` is the one store compiled into the binary, so `governance.store.module` defaults to it:
 keys, group usage, the audit log and runtime config mutations are **ephemeral** and reset on
-restart. Every durable store is a signed **store** plugin built against the 1.6.0 SDK (a 1.5.x
+restart even though a PVC is mounted. The chart therefore requires
+`governance.acceptEphemeralMemory=true` whenever `governance.enabled=true` resolves to the
+`memory` store. Every durable store is a signed **store** plugin built against the 1.6.0 SDK (a 1.5.x
 store plugin no longer loads). To get durability, mount the signed store plugin into the pod
 yourself, set `config.plugins.enabled: true` and `config.plugins.dir`, pin the archive's SHA-256 in
 the base `config.plugins.fetch` entry, then set `governance.store.module`. The chart fails the
@@ -312,6 +331,7 @@ dataTLS:
   acceptPlaintext: true  # isolated first boot
 governance:
   enabled: true
+  acceptEphemeralMemory: true # required when using the ephemeral memory store
   store:
     module: memory            # see the note above about durable store plugins
   dbPath: /var/lib/busbar/governance.db
@@ -386,6 +406,10 @@ networkPolicy:
 | `image.tag` | Image tag (falls back to `.Chart.AppVersion`) | `""` |
 | `image.digest` | Optional OCI image digest (`sha256:...` or `@sha256:...`) pinned instead of tag | `""` |
 | `image.pullPolicy` | Image pull policy | `IfNotPresent` |
+| `test.image.repository` | Test pod image repository (override for air-gapped registries) | `curlimages/curl` |
+| `test.image.tag` | Test pod image tag | `8.11.0` |
+| `test.image.digest` | Optional OCI digest (`sha256:...`) for the test pod image | `""` |
+| `test.image.pullPolicy` | Test pod image pull policy | `IfNotPresent` |
 | `imagePullSecrets` | Pull secrets for private registries | `[]` |
 | `nameOverride` | Override the chart name | `""` |
 | `fullnameOverride` | Override the full resource name | `""` |
@@ -418,8 +442,12 @@ networkPolicy:
 | `existingConfigMapHasProviders` | Mount the existing ConfigMap's `providers.yaml` key; nonempty `providersCatalog` also selects this key for compatibility | `false` |
 | `secrets.create` | Create a Secret from `secrets.data` | `true` |
 | `secrets.existingSecret` | Use an existing Secret | `""` |
-| `secrets.data` | Key/value secret data injected as env vars (rendered as base64 `data:`; keys dropped in the one-time upgrade off an older `stringData` release need one manual removal from the live Secret) | `{}` |
+| `secrets.mountMode` | How the Secret is delivered: `env` (`envFrom`), `file` (read-only `0400` volume), or `both` | `env` |
+| `secrets.mountPath` | Directory for file-mounted Secrets when `secrets.mountMode` is `file` or `both` | `/etc/busbar/secrets` |
+| `secrets.items` | Optional Secret key-to-path projections when `secrets.mountMode` is `file` or `both` | `[]` |
+| `secrets.data` | Key/value secret data injected into the pod (rendered as base64 `data:`; keys dropped in the one-time upgrade off an older `stringData` release need one manual removal from the live Secret) | `{}` |
 | `governance.enabled` | Enable governance (StatefulSet + PVC, replicas=1) | `false` |
+| `governance.acceptEphemeralMemory` | Explicitly accept ephemeral `memory` store state when `governance.enabled=true` | `false` |
 | `governance.adminTokenEnv` | Secret key holding the 64-character lowercase SHA-256 hex digest of the admin token | `ADMIN_TOKEN_SHA256` |
 | `governance.store.module` | `store:` module. Non-`memory` needs a signed store plugin you supply | `memory` |
 | `governance.dbPath` | Governance DB path (`store.settings.db_path`, non-`memory` only) | `/var/lib/busbar/governance.db` |
@@ -449,8 +477,12 @@ networkPolicy:
 | `ingress.annotations` | Ingress annotations | `{}` |
 | `ingress.hosts` | Ingress hosts | `[]` |
 | `ingress.tls` | Ingress TLS config | `[]` |
+| `ingress.acceptPlaintext` | Explicitly allow plaintext HTTP on the Ingress (independent of `dataTLS.acceptPlaintext`) | `false` |
 | `networkPolicy.enabled` | Create a NetworkPolicy | `false` |
 | `networkPolicy.admin.allowedNamespaces` | Namespaces allowed to reach the admin plane | `[]` |
+| `networkPolicy.data.ingressFrom` | Optional `NetworkPolicyPeer` list restricting data-plane (port 8080) ingress sources | `[]` |
+| `networkPolicy.egress.enabled` | Enforce egress policy (`Egress` in `policyTypes`; empty `rules` denies all egress) | `false` |
+| `networkPolicy.egress.rules` | Optional `NetworkPolicyEgressRule` list when `networkPolicy.egress.enabled=true` | `[]` |
 | `autoscaling.enabled` | Enable an HPA (data Deployment only) | `false` |
 | `autoscaling.minReplicas` | HPA min replicas | `1` |
 | `autoscaling.maxReplicas` | HPA max replicas | `5` |
@@ -458,3 +490,5 @@ networkPolicy:
 | `podDisruptionBudget.enabled` | Create a PodDisruptionBudget | `false` |
 | `podDisruptionBudget.minAvailable` | PDB minAvailable | `1` |
 | `reloadOnConfigChange` | Roll pods when the chart-rendered ConfigMap/Secret changes (checksum) | `true` |
+| `tlsReloader.stakater.enabled` | Add `secret.reloader.stakater.com/reload` annotation listing active TLS Secrets on Deployment/StatefulSet | `false` |
+| `tlsReloader.rolloutTrigger` | Optional opaque token rendered as `busbar.dev/tls-rollout` pod annotation to trigger rollout on TLS rotation | `""` |

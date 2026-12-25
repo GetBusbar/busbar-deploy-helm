@@ -85,6 +85,47 @@ The image reference, with optional digest pinning and tag falling back to appVer
 {{- end }}
 
 {{/*
+The helm-test pod image reference, configurable for air-gapped registries with optional digest pinning.
+*/}}
+{{- define "busbar.testImage" -}}
+{{- $img := (.Values.test | default dict).image | default dict -}}
+{{- $repo := $img.repository | default "curlimages/curl" -}}
+{{- $digest := trimPrefix "@" ($img.digest | default "") -}}
+{{- if $digest -}}
+{{- if $img.tag -}}
+{{- printf "%s:%s@%s" $repo $img.tag $digest -}}
+{{- else -}}
+{{- printf "%s@%s" $repo $digest -}}
+{{- end -}}
+{{- else -}}
+{{- $tag := default "8.11.0" $img.tag -}}
+{{- printf "%s:%s" $repo $tag -}}
+{{- end -}}
+{{- end }}
+
+{{/*
+Comma-separated list of active TLS Secret names mounted by the workload, for
+Stakater Reloader (`secret.reloader.stakater.com/reload`) annotations.
+*/}}
+{{- define "busbar.tlsSecretNames" -}}
+{{- $names := list -}}
+{{- if .Values.adminTLS.enabled -}}
+  {{- if .Values.adminTLS.certManager.enabled -}}
+    {{- $names = append $names (include "busbar.adminCertificateSecretName" .) -}}
+  {{- else if .Values.adminTLS.existingSecret -}}
+    {{- $names = append $names .Values.adminTLS.existingSecret -}}
+  {{- end -}}
+  {{- if .Values.adminTLS.clientCASecret -}}
+    {{- $names = append $names .Values.adminTLS.clientCASecret -}}
+  {{- end -}}
+{{- end -}}
+{{- if and .Values.dataTLS.enabled .Values.dataTLS.existingSecret -}}
+  {{- $names = append $names .Values.dataTLS.existingSecret -}}
+{{- end -}}
+{{- $names | uniq | join "," -}}
+{{- end }}
+
+{{/*
 The admin_listen bind address. Loopback by default (never exposed); when the
 admin Service is enabled we bind 0.0.0.0 so it is reachable in-cluster.
 */}}
@@ -97,9 +138,11 @@ admin Service is enabled we bind 0.0.0.0 so it is reachable in-cluster.
 {{- end }}
 
 {{/*
-Boot-guard enforcement: a non-loopback admin_listen refuses to boot unless it
-requires mTLS (adminTLS); busbar 1.6.0 has no insecure waiver. Fail the render early with a
-clear message so the user never ships an un-bootable deployment.
+Boot-guard enforcement: by default a non-loopback admin_listen refuses to boot
+unless it requires mTLS (adminTLS). While the busbar 1.6.0 engine accepts
+`admin_require_mtls: false`, this chart intentionally blocks disabling admin mTLS
+so an exposed admin listener always requires mTLS. Fail the render early with a
+clear message so the user never ships an un-bootable or unauthenticated deployment.
 */}}
 {{- define "busbar.validateAdmin" -}}
 {{- /* The admin server cert has exactly one source: cert-manager or an operator-named
@@ -109,7 +152,7 @@ clear message so the user never ships an un-bootable deployment.
 {{- end -}}
 {{- if (.Values.service.admin | default dict).enabled -}}
 {{- if not .Values.adminTLS.enabled -}}
-{{ fail "\n\nservice.admin.enabled=true exposes the admin plane on a non-loopback address (0.0.0.0:8081), which busbar's boot-guard REFUSES TO BOOT unless the admin listener requires mTLS (busbar 1.6.0 has no insecure waiver).\n\nFix:\n  --set adminTLS.enabled=true    (mTLS via cert-manager or an existing cert + client CA)\n\nOr leave service.admin.enabled=false (default) to keep the admin plane on loopback.\n" }}
+{{ fail "\n\nservice.admin.enabled=true exposes the admin plane on a non-loopback address (0.0.0.0:8081), which busbar's boot-guard REFUSES TO BOOT by default unless the admin listener requires mTLS (this chart does not allow disabling admin mTLS via admin_require_mtls: false).\n\nFix:\n  --set adminTLS.enabled=true    (mTLS via cert-manager or an existing cert + client CA)\n\nOr leave service.admin.enabled=false (default) to keep the admin plane on loopback.\n" }}
 {{- end -}}
 {{- if not .Values.adminTLS.clientCASecret -}}
 {{ fail "exposed admin mTLS requires adminTLS.clientCASecret (a Secret containing the client CA bundle as ca.crt)" }}
@@ -133,6 +176,10 @@ boot-guard lives in busbar.validateStorePlugins so it covers every workload mode
 {{- $auth := $cfg.auth | default dict -}}
 {{- $providers := index $cfg "identity-providers" | default dict -}}
 {{- if and (not .Values.existingConfigMap) (not (hasKey $auth "admin_auth")) (not (hasKey $providers "admin-tokens")) -}}
+{{- $secretMode := .Values.secrets.mountMode | default "env" -}}
+{{- if eq $secretMode "file" -}}
+{{- fail "governance.enabled=true auto-wires admin-tokens with an environment variable (${ADMIN_TOKEN_SHA256}), which is incompatible with secrets.mountMode=file; use secrets.mountMode=both or configure config.identity-providers.admin-tokens and config.auth.admin_auth explicitly" -}}
+{{- end -}}
 {{- if not .Values.secrets.existingSecret -}}
 {{- if not .Values.secrets.create -}}
 {{- fail "governance admin token requires secrets.create=true or secrets.existingSecret" -}}
@@ -151,15 +198,22 @@ boot-guard lives in busbar.validateStorePlugins so it covers every workload mode
 {{- end -}}
 {{- $storeModule := .Values.governance.store.module | default "memory" -}}
 {{- if not .Values.existingConfigMap -}}
+{{- $effectiveStoreModule := $storeModule -}}
 {{- $dbPath := "" -}}
 {{- if hasKey $cfg "store" -}}
 {{- if kindIs "map" $cfg.store -}}
+{{- $effectiveStoreModule = $cfg.store.module | default "memory" -}}
 {{- if kindIs "map" $cfg.store.settings -}}
 {{- $dbPath = $cfg.store.settings.db_path | default "" -}}
 {{- end -}}
+{{- else -}}
+{{- $effectiveStoreModule = "" -}}
 {{- end -}}
 {{- else if ne $storeModule "memory" -}}
 {{- $dbPath = include "busbar.governanceDBPath" . -}}
+{{- end -}}
+{{- if and (eq (toString $effectiveStoreModule) "memory") (not .Values.governance.acceptEphemeralMemory) -}}
+{{ fail "\n\ngovernance.enabled=true with store.module=\"memory\" mounts a PVC but stores keys, group usage, and audit history only in process memory, so all governance state vanishes on every pod restart.\n\nFix one of:\n  mount a signed durable store plugin (config.plugins.enabled=true) and set governance.store.module or config.store.module\n  --set governance.acceptEphemeralMemory=true   (explicitly accept ephemeral in-memory governance state)\n" }}
 {{- end -}}
 {{- if and (kindIs "string" $dbPath) $dbPath (not (hasPrefix (printf "%s/" $mount) (clean $dbPath))) -}}
 {{- fail (printf "store.settings.db_path %q must be inside governance.persistence.mountPath %q" $dbPath $mount) -}}
@@ -239,6 +293,9 @@ config the user actually needs instead of shipping a CrashLoopBackOff.
 {{- end -}}
 {{- if hasKey $userCfg "models" -}}
 {{- fail "config.models was removed in busbar 1.6.0; define models under config.pools.models" -}}
+{{- end -}}
+{{- if and (hasKey $userCfg "admin_require_mtls") (not (get $userCfg "admin_require_mtls")) -}}
+{{- fail "config.admin_require_mtls=false is blocked by this chart: an exposed admin listener must require mTLS via adminTLS.enabled=true, or keep the admin plane on loopback with service.admin.enabled=false" -}}
 {{- end -}}
 {{- $userAuth := get $userCfg "auth" | default dict -}}
 {{- if and (kindIs "map" $userAuth) (hasKey $userAuth "chain") -}}

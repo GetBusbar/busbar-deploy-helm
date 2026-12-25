@@ -29,5 +29,6 @@ secrets:
     ADMIN_TOKEN_SHA256: "0000000000000000000000000000000000000000000000000000000000000000"
 governance:
   enabled: true
+  acceptEphemeralMemory: true
   persistence:
     size: 1Gi

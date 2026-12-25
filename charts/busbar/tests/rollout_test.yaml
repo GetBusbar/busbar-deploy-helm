@@ -2,7 +2,7 @@ suite: config rollout checksum
 # reloadOnConfigChange rolls pods when config or secret DATA changes. A chart or
 # app version bump with identical data must not roll them (it would reset an
 # in-memory governance store for nothing).
-templates: [deployment.yaml, configmap.yaml, secret.yaml]
+templates: [deployment.yaml, statefulset.yaml, configmap.yaml, secret.yaml]
 values: [../ci/default-values.yaml]
 tests:
   # The literal below is the checksum of ci/default-values.yaml's config data;
@@ -187,3 +187,58 @@ tests:
     asserts:
       - failedTemplate:
           errorPattern: "cannot both be 0"
+  - it: adds Stakater Reloader annotation listing all active TLS Secrets on Deployment
+    template: deployment.yaml
+    release:
+      name: rel
+    capabilities:
+      apiVersions:
+        - cert-manager.io/v1
+    set:
+      service.admin.enabled: true
+      adminTLS.enabled: true
+      adminTLS.certManager.enabled: true
+      adminTLS.certManager.issuerRef.name: busbar-ca
+      adminTLS.clientCASecret: admin-ca
+      dataTLS.enabled: true
+      dataTLS.existingSecret: data-cert
+      tlsReloader.stakater.enabled: true
+    asserts:
+      - equal:
+          path: metadata.annotations["secret.reloader.stakater.com/reload"]
+          value: rel-busbar-admin-tls,admin-ca,data-cert
+  - it: adds Stakater Reloader annotation on governance StatefulSet
+    template: statefulset.yaml
+    set:
+      governance.enabled: true
+      governance.acceptEphemeralMemory: true
+      dataTLS.enabled: true
+      dataTLS.existingSecret: data-cert
+      tlsReloader.stakater.enabled: true
+    asserts:
+      - equal:
+          path: metadata.annotations["secret.reloader.stakater.com/reload"]
+          value: data-cert
+  - it: omits Stakater Reloader annotation when no TLS Secrets are active
+    template: deployment.yaml
+    set:
+      tlsReloader.stakater.enabled: true
+    asserts:
+      - notExists:
+          path: metadata.annotations["secret.reloader.stakater.com/reload"]
+  - it: renders busbar.dev/tls-rollout pod annotation when tlsReloader.rolloutTrigger is set
+    template: deployment.yaml
+    set:
+      tlsReloader.rolloutTrigger: "2026-04-01T00:00:00Z"
+    asserts:
+      - equal:
+          path: spec.template.metadata.annotations["busbar.dev/tls-rollout"]
+          value: "2026-04-01T00:00:00Z"
+  - it: rejects reserved busbar.dev/tls-rollout key in podAnnotations
+    template: deployment.yaml
+    set:
+      podAnnotations:
+        busbar.dev/tls-rollout: custom
+    asserts:
+      - failedTemplate:
+          errorMessage: 'podAnnotations must not set reserved chart-managed key "busbar.dev/tls-rollout"'

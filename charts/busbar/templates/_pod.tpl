@@ -21,6 +21,16 @@ when governance.enabled, so the Deployment never carries it.
 {{- fail (printf "preStopSleepSeconds (%d) must be less than terminationGracePeriodSeconds (%d) so in-flight streams can drain before SIGKILL" $preStop $grace) -}}
 {{- end -}}
 {{- $tmpVolume := .Values.tmpVolume | default dict -}}
+{{- $tlsReloader := .Values.tlsReloader | default dict -}}
+{{- $tlsRolloutTrigger := $tlsReloader.rolloutTrigger | default "" -}}
+{{- $hasSecret := or (and .Values.secrets.create .Values.secrets.data) .Values.secrets.existingSecret -}}
+{{- $secretMode := .Values.secrets.mountMode | default "env" -}}
+{{- $secretMountPath := (.Values.secrets.mountPath | default "/etc/busbar/secrets") | clean -}}
+{{- if and $hasSecret (or (eq $secretMode "file") (eq $secretMode "both")) -}}
+{{- if or (not (isAbs $secretMountPath)) (has $secretMountPath (list "/" "/etc" "/tmp" "/etc/busbar" "/etc/busbar/tls")) (hasPrefix "/tmp/" $secretMountPath) (hasPrefix "/etc/busbar/tls/" $secretMountPath) -}}
+{{- fail (printf "secrets.mountPath must be an absolute path outside the chart's reserved mounts, got %q" $secretMountPath) -}}
+{{- end -}}
+{{- end -}}
 metadata:
   labels:
     busbar.dev/component: workload
@@ -36,8 +46,11 @@ metadata:
     checksum/secret: {{ (include (print $.Template.BasePath "/secret.yaml") . | fromYaml).data | toYaml | sha256sum }}
     {{- end }}
     {{- end }}
+    {{- if $tlsRolloutTrigger }}
+    busbar.dev/tls-rollout: {{ $tlsRolloutTrigger | quote }}
+    {{- end }}
     {{- with .Values.podAnnotations }}
-    {{- range $key := list "checksum/config" "checksum/secret" }}
+    {{- range $key := list "checksum/config" "checksum/secret" "busbar.dev/tls-rollout" }}
     {{- if hasKey $.Values.podAnnotations $key }}
     {{- fail (printf "podAnnotations must not set reserved chart-managed key %q" $key) }}
     {{- end }}
@@ -64,7 +77,7 @@ spec:
         # providers.yaml beside the resolved config (/etc/busbar/providers.yaml).
         - name: BUSBAR_CONFIG
           value: /etc/busbar/config.yaml
-      {{- if or (and .Values.secrets.create .Values.secrets.data) .Values.secrets.existingSecret }}
+      {{- if and $hasSecret (or (eq $secretMode "env") (eq $secretMode "both")) }}
       envFrom:
         - secretRef:
             name: {{ .Values.secrets.existingSecret | default $fullName | quote }}
@@ -139,6 +152,11 @@ spec:
         {{- end }}
         - name: tmp
           mountPath: /tmp
+        {{- if and $hasSecret (or (eq $secretMode "file") (eq $secretMode "both")) }}
+        - name: secrets
+          mountPath: {{ $secretMountPath | quote }}
+          readOnly: true
+        {{- end }}
         {{- if .Values.adminTLS.enabled }}
         - name: admin-tls
           mountPath: /etc/busbar/tls/admin
@@ -168,6 +186,16 @@ spec:
     - name: tmp
       emptyDir:
         sizeLimit: {{ $tmpVolume.sizeLimit | default "256Mi" }}
+    {{- if and $hasSecret (or (eq $secretMode "file") (eq $secretMode "both")) }}
+    - name: secrets
+      secret:
+        defaultMode: 256 # 0400
+        secretName: {{ .Values.secrets.existingSecret | default $fullName | quote }}
+        {{- with .Values.secrets.items }}
+        items:
+          {{- toYaml . | nindent 10 }}
+        {{- end }}
+    {{- end }}
     {{- if .Values.adminTLS.enabled }}
     - name: admin-tls
       secret:

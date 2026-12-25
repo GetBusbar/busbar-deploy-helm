@@ -22,6 +22,14 @@ for f in charts/busbar/ci/*-values.yaml; do
     unless chain.is_a?(Array) && !chain.empty? && chain.all? { |step| step.is_a?(String) && !step.empty? }
       abort "#{ARGV[1]}: rendered auth.chain must contain at least one provider"
     end
+    if File.basename(ARGV[1]) == "admin-mtls-values.yaml"
+      docs = YAML.load_stream(File.read(ARGV[0]))
+      cfg = YAML.safe_load(document["data"]["config.yaml"])
+      abort "#{ARGV[1]}: admin_listen must bind 0.0.0.0:8081" unless cfg["admin_listen"] == "0.0.0.0:8081"
+      abort "#{ARGV[1]}: admin_tls.client_ca must be configured" unless cfg.dig("admin_tls", "client_ca", "file") == "/etc/busbar/tls/admin-ca/ca.crt"
+      cert = docs.find { |doc| doc.is_a?(Hash) && doc["kind"] == "Certificate" }
+      abort "#{ARGV[1]}: cert-manager Certificate resource is missing" unless cert
+    end
   ' "$manifest" "$f"
 done
 if err=$(helm template t charts/busbar 2>&1 >/dev/null); then

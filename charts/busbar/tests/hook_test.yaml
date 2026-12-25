@@ -50,3 +50,30 @@ tests:
       - equal:
           path: metadata.labels["app.kubernetes.io/component"]
           value: test
+  - it: renders configurable test.image repository, tag, pullPolicy, and imagePullSecrets for air-gapped registries
+    set:
+      test.image.repository: registry.internal/mirror/curl
+      test.image.tag: "8.12.0"
+      test.image.pullPolicy: Always
+      imagePullSecrets:
+        - name: internal-regcred
+    asserts:
+      - equal:
+          path: spec.containers[0].image
+          value: registry.internal/mirror/curl:8.12.0
+      - equal:
+          path: spec.containers[0].imagePullPolicy
+          value: Always
+      - equal:
+          path: spec.imagePullSecrets
+          value:
+            - name: internal-regcred
+  - it: supports immutable test.image.digest pinning with or without tag
+    set:
+      test.image.repository: registry.internal/mirror/curl
+      test.image.tag: ""
+      test.image.digest: sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
+    asserts:
+      - equal:
+          path: spec.containers[0].image
+          value: registry.internal/mirror/curl@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef

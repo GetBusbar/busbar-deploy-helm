@@ -1,12 +1,22 @@
 {{- if .Values.governance.enabled -}}
 {{- include "busbar.validateHandoff" . -}}
 {{- if not .Values.governance.workloadPaused -}}
+{{- $tlsReloader := .Values.tlsReloader | default dict -}}
+{{- $stakater := $tlsReloader.stakater | default dict -}}
+{{- $tlsSecrets := "" -}}
+{{- if $stakater.enabled -}}
+{{- $tlsSecrets = include "busbar.tlsSecretNames" . -}}
+{{- end -}}
 apiVersion: apps/v1
 kind: StatefulSet
 metadata:
   name: {{ include "busbar.statefulSetName" . | quote }}
   labels:
     {{- include "busbar.labels" . | nindent 4 }}
+  {{- if $tlsSecrets }}
+  annotations:
+    secret.reloader.stakater.com/reload: {{ $tlsSecrets | quote }}
+  {{- end }}
 spec:
   # Governance owns single-writer store state; horizontal scale of a shared
   # store is unsupported. replicas is pinned to 1.

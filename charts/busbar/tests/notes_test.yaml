@@ -111,3 +111,25 @@ tests:
           pattern: 'reloadOnConfigChange rolls the pods'
       - matchRegexRaw:
           pattern: 'kubectl -n gw-ns rollout restart deployment/my-busbar'
+  - it: prints TLS certificate rotation guidance when dataTLS is enabled
+    release:
+      name: my-busbar
+      namespace: gw-ns
+    set:
+      dataTLS.enabled: true
+      dataTLS.existingSecret: data-cert
+    asserts:
+      - matchRegexRaw:
+          pattern: 'TLS CERTIFICATE ROTATION'
+      - matchRegexRaw:
+          pattern: 'tlsReloader\.stakater\.enabled=true'
+      - matchRegexRaw:
+          pattern: 'kubectl -n gw-ns rollout restart statefulset/my-busbar'
+  - it: notes Stakater Reloader annotation when tlsReloader.stakater.enabled is true
+    set:
+      dataTLS.enabled: true
+      dataTLS.existingSecret: data-cert
+      tlsReloader.stakater.enabled: true
+    asserts:
+      - matchRegexRaw:
+          pattern: 'secret\.reloader\.stakater\.com/reload: data-cert'

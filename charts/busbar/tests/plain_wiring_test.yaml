@@ -55,6 +55,7 @@ tests:
     template: service-headless.yaml
     set:
       governance.enabled: true
+      governance.acceptEphemeralMemory: true
     asserts:
       - equal:
           path: metadata.name
@@ -66,6 +67,7 @@ tests:
     template: statefulset.yaml
     set:
       governance.enabled: true
+      governance.acceptEphemeralMemory: true
     asserts:
       - equal:
           path: spec.serviceName
