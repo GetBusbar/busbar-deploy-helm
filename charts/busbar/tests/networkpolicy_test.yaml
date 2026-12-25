@@ -37,3 +37,56 @@ tests:
       - lengthEqual:
           path: spec.ingress
           count: 2
+  - it: restricts data-plane ingress when networkPolicy.data.ingressFrom is set
+    set:
+      networkPolicy.data.ingressFrom:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: ingress-nginx
+    asserts:
+      - equal:
+          path: spec.policyTypes
+          value: [Ingress]
+      - equal:
+          path: spec.ingress
+          value:
+            - from:
+                - namespaceSelector:
+                    matchLabels:
+                      kubernetes.io/metadata.name: ingress-nginx
+              ports:
+                - protocol: TCP
+                  port: 8080
+      - notExists:
+          path: spec.egress
+  - it: enforces default-deny egress when egress.enabled is true with empty rules
+    set:
+      networkPolicy.egress.enabled: true
+    asserts:
+      - equal:
+          path: spec.policyTypes
+          value: [Ingress, Egress]
+      - equal:
+          path: spec.egress
+          value: []
+  - it: renders custom egress rules when egress.enabled is true
+    set:
+      networkPolicy.egress.enabled: true
+      networkPolicy.egress.rules:
+        - ports:
+            - protocol: UDP
+              port: 53
+            - protocol: TCP
+              port: 443
+    asserts:
+      - equal:
+          path: spec.policyTypes
+          value: [Ingress, Egress]
+      - equal:
+          path: spec.egress
+          value:
+            - ports:
+                - protocol: UDP
+                  port: 53
+                - protocol: TCP
+                  port: 443

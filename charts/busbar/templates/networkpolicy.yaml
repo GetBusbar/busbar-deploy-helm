@@ -1,4 +1,8 @@
 {{- if .Values.networkPolicy.enabled -}}
+{{- $np := .Values.networkPolicy | default dict -}}
+{{- $admin := $np.admin | default dict -}}
+{{- $data := $np.data | default dict -}}
+{{- $egress := $np.egress | default dict -}}
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
@@ -11,11 +15,14 @@ spec:
       {{- include "busbar.selectorLabels" . | nindent 6 }}
   policyTypes:
     - Ingress
+    {{- if $egress.enabled }}
+    - Egress
+    {{- end }}
   ingress:
-    {{- if .Values.networkPolicy.admin.allowedNamespaces }}
+    {{- if $admin.allowedNamespaces }}
     # Restrict admin plane (8081) to the allowed namespaces only.
     - from:
-        {{- range .Values.networkPolicy.admin.allowedNamespaces }}
+        {{- range $admin.allowedNamespaces }}
         - namespaceSelector:
             matchLabels:
               kubernetes.io/metadata.name: {{ . | quote }}
@@ -24,8 +31,25 @@ spec:
         - protocol: TCP
           port: 8081
     {{- end }}
-    # Data plane (8080) stays open to all sources.
+    {{- if $data.ingressFrom }}
+    # Restrict data plane (8080) to the configured peer sources.
+    - from:
+        {{- toYaml $data.ingressFrom | nindent 8 }}
+      ports:
+        - protocol: TCP
+          port: 8080
+    {{- else }}
+    # Data plane (8080) stays open to all sources unless networkPolicy.data.ingressFrom is set.
     - ports:
         - protocol: TCP
           port: 8080
+    {{- end }}
+  {{- if $egress.enabled }}
+  {{- if $egress.rules }}
+  egress:
+    {{- toYaml $egress.rules | nindent 4 }}
+  {{- else }}
+  egress: []
+  {{- end }}
+  {{- end }}
 {{- end }}

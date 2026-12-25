@@ -61,6 +61,7 @@ tests:
     set:
       fullnameOverride: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
       governance.enabled: true
+      governance.acceptEphemeralMemory: true
     asserts:
       - matchRegex:
           path: metadata.name
@@ -157,6 +158,7 @@ tests:
     template: statefulset.yaml
     set:
       governance.enabled: true
+      governance.acceptEphemeralMemory: true
       extraVolumes:
         - name: plugins
           persistentVolumeClaim:
@@ -186,3 +188,58 @@ tests:
     asserts:
       - failedTemplate:
           errorPattern: mountPath
+  - it: mounts existingSecret as read-only files without envFrom when secrets.mountMode is file
+    template: deployment.yaml
+    set:
+      secrets.existingSecret: external-creds
+      secrets.mountMode: file
+      secrets.mountPath: /etc/busbar/secrets
+      secrets.items:
+        - key: ANTHROPIC_KEY
+          path: anthropic.key
+    asserts:
+      - notExists:
+          path: spec.template.spec.containers[0].envFrom
+      - contains:
+          path: spec.template.spec.containers[0].volumeMounts
+          content:
+            name: secrets
+            mountPath: /etc/busbar/secrets
+            readOnly: true
+      - contains:
+          path: spec.template.spec.volumes
+          content:
+            name: secrets
+            secret:
+              defaultMode: 256
+              secretName: external-creds
+              items:
+                - key: ANTHROPIC_KEY
+                  path: anthropic.key
+  - it: mounts Secret as both files and envFrom when secrets.mountMode is both
+    template: deployment.yaml
+    set:
+      secrets.existingSecret: external-creds
+      secrets.mountMode: both
+      secrets.mountPath: /var/run/busbar-secrets
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].envFrom
+          value:
+            - secretRef:
+                name: external-creds
+      - contains:
+          path: spec.template.spec.containers[0].volumeMounts
+          content:
+            name: secrets
+            mountPath: /var/run/busbar-secrets
+            readOnly: true
+  - it: rejects secrets.mountPath colliding with chart-reserved paths
+    template: deployment.yaml
+    set:
+      secrets.existingSecret: external-creds
+      secrets.mountMode: file
+      secrets.mountPath: /etc/busbar/tls/custom
+    asserts:
+      - failedTemplate:
+          errorPattern: secrets\.mountPath must be an absolute path outside the chart's reserved mounts

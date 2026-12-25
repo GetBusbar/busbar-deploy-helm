@@ -307,3 +307,31 @@ tests:
     asserts:
       - failedTemplate:
           errorPattern: inline `config` must include a `providers` mapping
+  - it: rejects governance with default memory store unless governance.acceptEphemeralMemory is true
+    set:
+      governance.acceptEphemeralMemory: false
+    asserts:
+      - failedTemplate:
+          errorPattern: '(?s)governance\.enabled=true with store\.module="memory".*governance\.acceptEphemeralMemory=true'
+  - it: rejects governance with explicit config.store.module=memory unless governance.acceptEphemeralMemory is true
+    set:
+      governance.acceptEphemeralMemory: false
+      config.store.module: memory
+    asserts:
+      - failedTemplate:
+          errorPattern: '(?s)governance\.enabled=true with store\.module="memory".*governance\.acceptEphemeralMemory=true'
+  - it: allows governance with a durable store plugin without acceptEphemeralMemory
+    set:
+      governance.acceptEphemeralMemory: false
+      governance.store.module: sqlite
+      config.plugins.enabled: true
+    asserts:
+      - matchRegex:
+          path: data["config.yaml"]
+          pattern: 'store:\s+module: sqlite'
+  - it: rejects auto-wired governance admin-tokens when secrets.mountMode is file
+    set:
+      secrets.mountMode: file
+    asserts:
+      - failedTemplate:
+          errorPattern: incompatible with secrets\.mountMode=file

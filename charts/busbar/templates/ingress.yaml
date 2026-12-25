@@ -7,10 +7,10 @@
 {{- fail "each ingress.hosts rule requires at least one path" -}}
 {{- end -}}
 {{- end -}}
-{{- if and (not .Values.ingress.tls) (not .Values.dataTLS.acceptPlaintext) -}}
-{{- fail "ingress.enabled=true requires ingress.tls unless dataTLS.acceptPlaintext=true is explicitly set" -}}
+{{- if and (not .Values.ingress.tls) (not .Values.ingress.acceptPlaintext) -}}
+{{- fail "ingress.enabled=true requires ingress.tls unless ingress.acceptPlaintext=true is explicitly set" -}}
 {{- end -}}
-{{- if not .Values.dataTLS.acceptPlaintext -}}
+{{- if not .Values.ingress.acceptPlaintext -}}
 {{- range $rule := .Values.ingress.hosts -}}
 {{- $host := $rule.host -}}
 {{- $covered := false -}}
@@ -32,7 +32,7 @@
 {{- end -}}
 {{- end -}}
 {{- if not $covered -}}
-{{- fail (printf "ingress host %q is not covered by ingress.tls; add it to ingress.tls[].hosts or set dataTLS.acceptPlaintext=true" $host) -}}
+{{- fail (printf "ingress host %q is not covered by ingress.tls; add it to ingress.tls[].hosts or set ingress.acceptPlaintext=true" $host) -}}
 {{- end -}}
 {{- end -}}
 {{- end -}}

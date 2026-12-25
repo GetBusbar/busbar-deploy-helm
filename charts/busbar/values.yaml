@@ -3,15 +3,16 @@
 # Every value below is documented. The defaults are SECURE: the admin plane
 # stays on loopback (127.0.0.1:8081) and is NOT exposed as a Service, so the
 # gateway always satisfies its admin boot-guard. To expose the admin plane you
-# MUST also enable mTLS (adminTLS.enabled; there is no insecure waiver), or the
-# chart will refuse to render.
+# MUST also enable mTLS (adminTLS.enabled; this chart does not allow disabling
+# admin mTLS via admin_require_mtls: false), or the chart will refuse to render.
 #
 # `config` below is REQUIRED and has no default: busbar is a proxy in front of
 # upstream LLM providers and refuses to boot without a `providers` map, so the
 # chart fails the render (with the config you need) rather than handing you a
 # CrashLoopBackOff.
 
-# -- Container image settings.
+# -- Container image settings. For immutable, air-gapped, or supply-chain-pinned
+# deployments, set `image.digest` (for example from a release verification check).
 image:
   # -- Image repository (Docker Hub).
   repository: getbusbar/busbar
@@ -23,6 +24,20 @@ image:
   digest: ""
   # -- Image pull policy.
   pullPolicy: IfNotPresent
+
+# -- Settings for the `helm test` connection check pod.
+test:
+  image:
+    # -- Test pod image repository (override for air-gapped or private registries).
+    repository: curlimages/curl
+    # -- Test pod image tag.
+    tag: "8.11.0"
+    # -- Optional image digest for immutable pinning (e.g. "sha256:<64-hex>").
+    # When set without test.image.tag, renders repository@digest; when set with
+    # test.image.tag, renders repository:tag@digest.
+    digest: ""
+    # -- Test pod image pull policy.
+    pullPolicy: IfNotPresent
 
 # -- Image pull secrets for private registries.
 # e.g. [{name: my-regcred}]
@@ -208,13 +223,32 @@ existingConfigMap: ""
 existingConfigMapHasProviders: false
 
 secrets:
-  # -- Create a Secret from `secrets.data` and inject it as env vars.
+  # -- Create a Secret from `secrets.data` and inject it into the pod.
   create: true
-  # -- Use an existing Secret (its keys are injected as env vars via envFrom).
+  # -- Use an existing Secret instead of rendering one from `secrets.data`.
   # When set, `secrets.data` is ignored and no Secret is rendered.
   existingSecret: ""
-  # -- Key/value secret data injected as environment variables. Config refers to
-  # them by SECRET REFERENCE (`api_key: { env: ANTHROPIC_KEY }`,
+  # -- How the Secret is delivered to the busbar container:
+  #
+  #   env (DEFAULT) -- inject all keys as environment variables via envFrom
+  #     (referenced from config as `{ env: KEY }` or `${KEY}`).
+  #
+  #   file -- mount the Secret as read-only files (mode 0400) under `secrets.mountPath`
+  #     instead of exposing them in the container environment (referenced from config
+  #     as `{ file: /etc/busbar/secrets/KEY }`). When `secrets.items` is non-empty, only
+  #     those keys are projected into the mounted directory.
+  #
+  #   both -- mount the Secret as read-only files under `secrets.mountPath` AND inject
+  #     keys via envFrom.
+  mountMode: env
+  # -- Directory where the Secret is mounted when `secrets.mountMode` is `file` or `both`.
+  mountPath: /etc/busbar/secrets
+  # -- Optional list of Secret key-to-path projections when `secrets.mountMode` is
+  # `file` or `both`. Empty mounts all keys in the Secret.
+  # e.g. [{key: ANTHROPIC_KEY, path: anthropic_key}]
+  items: []
+  # -- Key/value secret data injected into the pod. Config refers to them by SECRET
+  # REFERENCE (`api_key: { env: ANTHROPIC_KEY }` or `{ file: /etc/busbar/secrets/ANTHROPIC_KEY }`,
   # `settings: { sha256: "${ADMIN_TOKEN_SHA256}" }`). Provider API keys and the admin
   # token belong here.
   # e.g.
@@ -250,6 +284,11 @@ governance:
   # renders `identity-providers.admin-tokens` + `auth.admin_auth: [admin-tokens]`
   # for you.
   adminTokenEnv: ADMIN_TOKEN_SHA256
+  # -- Acknowledge that governance is running with the ephemeral in-memory store
+  # (`store.module: memory`), where keys, group usage, and audit history vanish on
+  # every pod restart even though a PVC is mounted. Required when governance.enabled=true
+  # and the effective store module is `memory` (unless existingConfigMap is used).
+  acceptEphemeralMemory: false
   store:
     # -- Which `store:` module busbar uses for keys, group usage and ledgers.
     #
@@ -357,14 +396,37 @@ ingress:
   hosts: []
   # -- Ingress TLS config. e.g. [{secretName: gw-tls, hosts: [gw.example.com]}]
   tls: []
+  # -- Explicitly allow serving plaintext HTTP on the Ingress (omitting or partially
+  # covering ingress.tls). Independent of dataTLS.acceptPlaintext: terminating TLS at
+  # the Ingress normally sets dataTLS.acceptPlaintext=true on the pod listener while
+  # still requiring ingress.tls on the public Ingress.
+  acceptPlaintext: false
 
 networkPolicy:
-  # -- Create a NetworkPolicy restricting admin Service ingress.
+  # -- Create a NetworkPolicy restricting pod ingress (and optionally egress).
   enabled: false
   admin:
     # -- Namespaces allowed to reach the admin plane (matched by the
-    # `kubernetes.io/metadata.name` label).
+    # `kubernetes.io/metadata.name` label). Empty denies all admin ingress.
     allowedNamespaces: []
+  data:
+    # -- Optional list of Kubernetes NetworkPolicyPeer (`from`) entries restricting
+    # which sources can reach the data plane (port 8080). When empty (default),
+    # port 8080 accepts traffic from all sources.
+    # e.g.
+    #   ingressFrom:
+    #     - namespaceSelector:
+    #         matchLabels:
+    #           kubernetes.io/metadata.name: ingress-nginx
+    ingressFrom: []
+  egress:
+    # -- Add Egress to policyTypes and enforce egress rules. When enabled with an
+    # empty `rules` list, all egress is denied (default-deny egress).
+    enabled: false
+    # -- List of Kubernetes NetworkPolicyEgressRule entries (each with `to` and/or
+    # `ports`) allowing outbound traffic (e.g. DNS on UDP/TCP 53 and upstream LLM
+    # provider HTTPS on TCP 443).
+    rules: []
 
 autoscaling:
   # -- Enable an HPA for the data Deployment. Ignored when governance.enabled
@@ -406,3 +468,19 @@ startupProbe:
 # false, changing config requires a manual rollout. ConfigMap subPath mounts
 # do not receive updates, so POST /config/reload alone cannot load new values.
 reloadOnConfigChange: true
+
+# -- Automatic or manual workload rollout when mounted TLS Secrets rotate.
+# busbar loads TLS certificates and client CAs once at startup; renewing a
+# cert-manager Certificate (90-day duration, renewed 15 days before expiry) or
+# updating adminTLS/dataTLS Secrets does not take effect until the pod restarts.
+tlsReloader:
+  stakater:
+    # -- Add the Stakater Reloader annotation (`secret.reloader.stakater.com/reload`)
+    # to the Deployment or StatefulSet metadata, listing every active TLS Secret
+    # (admin server cert, admin client CA, and data TLS cert). Requires Stakater
+    # Reloader to be installed in the cluster.
+    enabled: false
+  # -- Optional opaque token (for example a rotation timestamp or certificate serial)
+  # rendered as the `busbar.dev/tls-rollout` pod annotation to trigger a rollout via
+  # `helm upgrade` when rotating TLS Secrets without an external reloader controller.
+  rolloutTrigger: ""

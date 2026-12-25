@@ -60,6 +60,10 @@ tests:
         - host: gw.example.com
           paths:
             - path: /
+      ingress.tls:
+        - secretName: gw-tls
+          hosts:
+            - gw.example.com
     asserts:
       - equal:
           path: spec.rules[0].http.paths[0].backend.service.name
@@ -365,3 +369,30 @@ tests:
     asserts:
       - failedTemplate:
           errorPattern: ingress host "api\.sub\.example\.com" is not covered by ingress\.tls
+  - it: dataTLS.acceptPlaintext does NOT bypass ingress.tls requirement
+    template: ingress.yaml
+    set:
+      dataTLS.acceptPlaintext: true
+      ingress.enabled: true
+      ingress.hosts:
+        - host: gw.example.com
+          paths:
+            - path: /
+    asserts:
+      - failedTemplate:
+          errorPattern: ingress\.enabled=true requires ingress\.tls unless ingress\.acceptPlaintext=true is explicitly set
+  - it: ingress.acceptPlaintext=true allows plaintext Ingress explicitly
+    template: ingress.yaml
+    set:
+      dataTLS.acceptPlaintext: true
+      ingress.enabled: true
+      ingress.acceptPlaintext: true
+      ingress.hosts:
+        - host: gw.example.com
+          paths:
+            - path: /
+    asserts:
+      - hasDocuments:
+          count: 1
+      - notExists:
+          path: spec.tls

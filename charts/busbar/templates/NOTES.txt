@@ -95,6 +95,25 @@ ADMIN PLANE (port 8081)
     --set adminTLS.clientCASecret=<client-ca-secret>
 {{- end }}
 
+{{- if or .Values.adminTLS.enabled .Values.dataTLS.enabled }}
+
+TLS CERTIFICATE ROTATION
+------------------------
+  busbar loads TLS certificates and client CAs once at startup. Renewing a
+  cert-manager Certificate (90-day duration, renewed 15 days before expiry) or
+  updating adminTLS/dataTLS Secrets does NOT take effect until the pod restarts.
+  {{- $tlsReloader := .Values.tlsReloader | default dict }}
+  {{- $stakater := $tlsReloader.stakater | default dict }}
+  {{- if $stakater.enabled }}
+  Stakater Reloader annotation is enabled on the workload (`secret.reloader.stakater.com/reload: {{ include "busbar.tlsSecretNames" . }}`).
+  Verify Stakater Reloader is running in the cluster so certificate renewals roll the pods.
+  {{- else }}
+  Enable `tlsReloader.stakater.enabled=true` (with Stakater Reloader installed),
+  bump `tlsReloader.rolloutTrigger` on `helm upgrade`, or restart manually after renewal:
+    kubectl -n {{ .Release.Namespace }} rollout restart {{ if .Values.governance.enabled }}statefulset/{{ include "busbar.statefulSetName" . }}{{ else }}deployment/{{ include "busbar.fullname" . }}{{ end }}
+  {{- end }}
+{{- end }}
+
 CONFIG MUTABILITY
 -----------------
 {{- $userCfgSection := (get (.Values.config | default dict) "config") | default dict }}

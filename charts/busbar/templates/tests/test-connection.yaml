@@ -14,6 +14,10 @@ metadata:
     # instead of deleting an in-flight probe Pod (which Helm treats as watch completion).
     "helm.sh/hook-delete-policy": hook-succeeded,hook-failed
 spec:
+  {{- with .Values.imagePullSecrets }}
+  imagePullSecrets:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
   activeDeadlineSeconds: 90
   automountServiceAccountToken: false
   restartPolicy: Never
@@ -24,7 +28,8 @@ spec:
       type: RuntimeDefault
   containers:
     - name: healthz
-      image: curlimages/curl:8.11.0
+      image: {{ include "busbar.testImage" . | quote }}
+      imagePullPolicy: {{ ((.Values.test | default dict).image | default dict).pullPolicy | default "IfNotPresent" }}
       resources:
         requests: { cpu: 10m, memory: 16Mi }
         limits: { cpu: 100m, memory: 64Mi }

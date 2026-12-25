@@ -51,6 +51,13 @@ chart_version=$(printf '%s\n' "$metadata" | jq -er '.version | strings') \
   || fail "cannot read version from charts/busbar/Chart.yaml"
 [ "$chart_version" = "$version" ] || fail "refusing: tag says $version but charts/busbar/Chart.yaml says '$chart_version'"
 command -v helm >/dev/null 2>&1 || fail "helm is required to package the chart"
+helm_sign_key=${HELM_SIGN_KEY:-}
+helm_sign_keyring=${HELM_SIGN_KEYRING:-}
+if [ -n "$helm_sign_key" ] || [ -n "$helm_sign_keyring" ]; then
+  [ -n "$helm_sign_key" ] && [ -n "$helm_sign_keyring" ] \
+    || fail "refusing: HELM_SIGN_KEY and HELM_SIGN_KEYRING must both be set to sign the chart"
+  [ -f "$helm_sign_keyring" ] || fail "refusing: HELM_SIGN_KEYRING file '$helm_sign_keyring' does not exist"
+fi
 
 remote=${PUBLISH_REMOTE:-origin}
 if [ -n "${CI_JOB_TOKEN:-}" ]; then
@@ -155,7 +162,13 @@ if [ "$code" = 200 ] && awk -v version="$version" '
   fail "refusing: chart $version is already published"
 fi
 
-helm package "$root/charts/busbar" --destination "$out" >/dev/null
+if [ -n "$helm_sign_key" ]; then
+  helm package "$root/charts/busbar" --destination "$out" \
+    --sign --key "$helm_sign_key" --keyring "$helm_sign_keyring" >/dev/null
+  [ -f "$out/busbar-$version.tgz.prov" ] || fail "helm package --sign did not produce busbar-$version.tgz.prov"
+else
+  helm package "$root/charts/busbar" --destination "$out" >/dev/null
+fi
 [ -f "$out/busbar-$version.tgz" ] || fail "helm package did not produce busbar-$version.tgz"
 
 archive="busbar-$version.tgz"
@@ -233,9 +246,15 @@ case "$code" in
 esac
 
 helm repo index "$out/pkg" --url "$base" --merge "$out/old/index.yaml"
-# The chart first, then the index that points at it.
+# The chart (and optional provenance file) first, then the index that points at it.
 if [ "$archive_status" = 404 ]; then
   put "$archive" "$out/pkg/$archive"
+fi
+if [ -f "$out/$archive.prov" ]; then
+  prov_status=$(status "$base/$archive.prov") || exit 1
+  if [ "$prov_status" = 404 ]; then
+    put "$archive.prov" "$out/$archive.prov"
+  fi
 fi
 put index.yaml "$out/pkg/index.yaml"
 echo "published busbar chart $version to $base"
