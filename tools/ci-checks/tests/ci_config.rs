@@ -563,6 +563,17 @@ fn mirror_waits_for_chart_tests() {
     assert!(!body.contains("needs: []"), "{body}");
 }
 
+#[test]
+fn mirror_matches_chart_v_release_tags() {
+    let body = job_body(&ci_text(), "mirror");
+    assert!(
+        body.contains(
+            "$CI_COMMIT_TAG =~ /^(v|chart-v)(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)$/"
+        ),
+        "mirror must match final chart-vX.Y.Z tags so chart releases mirror to GitHub"
+    );
+}
+
 /// chart-tests runs on the Mac host: no Linux cgroup telemetry that can only ever print nothing.
 #[test]
 fn no_linux_cgroup_telemetry() {
