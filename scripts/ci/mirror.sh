@@ -7,12 +7,12 @@ set -eu
 PATH=/usr/bin:/bin:/usr/sbin:/sbin
 export PATH
 
-REV="d92a42c7c2c703f97b7873f5d65bc4d17701a01d"
+REV="44ea9d8b28a6e4e39e44b2a799de3c05b31055bd"
 case "$(uname -sm)" in
-  "Darwin arm64")                 target="aarch64-apple-darwin";     sum="a75aa182e69ab3d0cd0f50318c0168e708e93fc9b72578f2759eb9708aa3313b" ;;
-  "Darwin x86_64")                target="x86_64-apple-darwin";      sum="2ab0ba05669ebd40533b98d7af026c86167ae681b865d504f8fcaad74be99579" ;;
-  "Linux aarch64"|"Linux arm64")  target="aarch64-unknown-linux-gnu"; sum="1529fd338c57e851c84fa25d0d530428c5427ce0f94adfaf9e4bd02bab64758e" ;;
-  "Linux x86_64")                 target="x86_64-unknown-linux-gnu"; sum="2731da0f04b79fac5182201df05a11a519cfa02cfc6f280d46fc308fa7dba79b" ;;
+  "Darwin arm64")                 target="aarch64-apple-darwin";     sum="79913c926d4dcd0de547aefd7689d5aecc651dfd70eac280ac69c4fc9aad9fa5" ;;
+  "Darwin x86_64")                target="x86_64-apple-darwin";      sum="b8dc51f40d1feed1c0211cad31ad66ec34adfa3b1746f1b2594507b038a01b82" ;;
+  "Linux aarch64"|"Linux arm64")  target="aarch64-unknown-linux-gnu"; sum="1b59da70c280e3856ea444b3fd37558b6adf0129adc431aff08106e3c26a4103" ;;
+  "Linux x86_64")                 target="x86_64-unknown-linux-gnu"; sum="3e60f775516c406e59e2dc548dba020645e27124ae4a40deabd72d23f4ec6e3d" ;;
   *) echo "mirror: unsupported host $(uname -sm)" >&2; exit 1 ;;
 esac
 
